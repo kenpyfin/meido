@@ -778,6 +778,95 @@ pub fn normalize_topic_session(session_id: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Interactive HTML mini-app shown in the Canvas Rail beside the chat thread.
+#[derive(Debug, Clone)]
+pub struct PersonaCanvas {
+    pub id: String,
+    pub chat_id: i64,
+    pub persona_id: i64,
+    /// `None` is the main chat. A focused session stores its id.
+    pub session_id: Option<String>,
+    pub title: String,
+    pub kind: String,
+    pub html: String,
+    pub state_json: String,
+    pub pinned: bool,
+    /// Bumped when `html` or `kind` changes so the web UI can reload `srcDoc`.
+    pub version: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub const CANVAS_HTML_MAX_CHARS: usize = 350_000;
+pub const CANVAS_STATE_MAX_CHARS: usize = 100_000;
+pub const CANVAS_TITLE_MAX_CHARS: usize = 120;
+
+const PERSONA_CANVAS_SELECT_COLS: &str =
+    "id, chat_id, persona_id, session_id, title, kind, html, state_json, pinned, version, created_at, updated_at";
+
+fn persona_canvas_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersonaCanvas> {
+    Ok(PersonaCanvas {
+        id: row.get(0)?,
+        chat_id: row.get(1)?,
+        persona_id: row.get(2)?,
+        session_id: row.get(3)?,
+        title: row.get(4)?,
+        kind: row.get(5)?,
+        html: row.get(6)?,
+        state_json: row.get(7)?,
+        pinned: row.get::<_, i64>(8)? != 0,
+        version: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
+}
+
+fn clamp_canvas_title(title: &str) -> String {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return "Untitled canvas".to_string();
+    }
+    trimmed.chars().take(CANVAS_TITLE_MAX_CHARS).collect()
+}
+
+fn clamp_canvas_kind(kind: &str) -> String {
+    let trimmed = kind.trim();
+    if trimmed.is_empty() {
+        return "html".to_string();
+    }
+    trimmed.chars().take(40).collect()
+}
+
+fn validate_canvas_html(html: &str) -> Result<(), FinallyAValueBotError> {
+    if html.chars().count() > CANVAS_HTML_MAX_CHARS {
+        return Err(FinallyAValueBotError::ToolExecution(format!(
+            "canvas html exceeds {CANVAS_HTML_MAX_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_canvas_state_json(state_json: &str) -> Result<String, FinallyAValueBotError> {
+    let trimmed = state_json.trim();
+    if trimmed.is_empty() {
+        return Ok("{}".to_string());
+    }
+    if trimmed.chars().count() > CANVAS_STATE_MAX_CHARS {
+        return Err(FinallyAValueBotError::ToolExecution(format!(
+            "canvas state_json exceeds {CANVAS_STATE_MAX_CHARS} characters"
+        )));
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+        FinallyAValueBotError::ToolExecution(format!("canvas state_json is not valid JSON: {e}"))
+    })?;
+    if !value.is_object() && !value.is_array() {
+        return Err(FinallyAValueBotError::ToolExecution(
+            "canvas state_json must be a JSON object or array".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Operator action item created by the agent (web Inbox); not Tier 3 memory.
 #[derive(Debug, Clone)]
 pub struct PersonaTodo {
@@ -1253,6 +1342,7 @@ impl Database {
         Self::migrate_messages_origin(&conn)?;
         Self::migrate_cursor_engine_agents(&conn)?;
         Self::migrate_conversation_topics(&conn)?;
+        Self::migrate_persona_canvases(&conn)?;
         Self::migrate_recall_ingest(&conn)?;
         crate::db_collab::migrate(&conn)?;
 
@@ -2698,6 +2788,28 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_conversation_topics_scope
                 ON conversation_topics(chat_id, persona_id, session_id, start_ts);",
+        )?;
+        Ok(())
+    }
+
+    fn migrate_persona_canvases(conn: &Connection) -> Result<(), FinallyAValueBotError> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS persona_canvases (
+                id TEXT PRIMARY KEY,
+                chat_id INTEGER NOT NULL,
+                persona_id INTEGER NOT NULL,
+                session_id TEXT,
+                title TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'html',
+                html TEXT NOT NULL DEFAULT '',
+                state_json TEXT NOT NULL DEFAULT '{}',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_persona_canvases_scope
+                ON persona_canvases(chat_id, persona_id, session_id, pinned, updated_at);",
         )?;
         Ok(())
     }
@@ -10318,6 +10430,223 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+
+    pub fn create_persona_canvas(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        session_id: Option<&str>,
+        title: &str,
+        kind: &str,
+        html: &str,
+        state_json: &str,
+    ) -> Result<PersonaCanvas, FinallyAValueBotError> {
+        validate_canvas_html(html)?;
+        let state = validate_canvas_state_json(state_json)?;
+        let session = normalize_topic_session(session_id);
+        let title = clamp_canvas_title(title);
+        let kind = clamp_canvas_kind(kind);
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO persona_canvases (
+                id, chat_id, persona_id, session_id, title, kind, html, state_json,
+                pinned, version, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, 1, ?9, ?9)",
+            params![id, chat_id, persona_id, session, title, kind, html, state, now],
+        )?;
+        drop(conn);
+        self.get_persona_canvas(chat_id, persona_id, &id)?
+            .ok_or_else(|| FinallyAValueBotError::ToolExecution("canvas was not created".into()))
+    }
+
+    pub fn list_persona_canvases(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        session_id: Option<&str>,
+    ) -> Result<Vec<PersonaCanvas>, FinallyAValueBotError> {
+        let session = normalize_topic_session(session_id);
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = if session.is_none() {
+            conn.prepare(&format!(
+                "SELECT {PERSONA_CANVAS_SELECT_COLS}
+                 FROM persona_canvases
+                 WHERE chat_id = ?1 AND persona_id = ?2 AND session_id IS NULL
+                 ORDER BY pinned DESC, updated_at DESC, id DESC"
+            ))?
+        } else {
+            conn.prepare(&format!(
+                "SELECT {PERSONA_CANVAS_SELECT_COLS}
+                 FROM persona_canvases
+                 WHERE chat_id = ?1 AND persona_id = ?2 AND session_id = ?3
+                 ORDER BY pinned DESC, updated_at DESC, id DESC"
+            ))?
+        };
+        let rows = if let Some(ref sid) = session {
+            stmt.query_map(params![chat_id, persona_id, sid], persona_canvas_from_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map(params![chat_id, persona_id], persona_canvas_from_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    }
+
+    pub fn get_persona_canvas(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        canvas_id: &str,
+    ) -> Result<Option<PersonaCanvas>, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {PERSONA_CANVAS_SELECT_COLS}
+             FROM persona_canvases
+             WHERE id = ?1 AND chat_id = ?2 AND persona_id = ?3"
+        ))?;
+        let mut rows = stmt.query_map(
+            params![canvas_id, chat_id, persona_id],
+            persona_canvas_from_row,
+        )?;
+        Ok(rows.next().transpose()?)
+    }
+
+    pub fn update_persona_canvas_html(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        canvas_id: &str,
+        html: &str,
+        title: Option<&str>,
+        kind: Option<&str>,
+        state_json: Option<&str>,
+    ) -> Result<PersonaCanvas, FinallyAValueBotError> {
+        validate_canvas_html(html)?;
+        let state = match state_json {
+            Some(raw) => Some(validate_canvas_state_json(raw)?),
+            None => None,
+        };
+        let title = title.map(clamp_canvas_title);
+        let kind = kind.map(clamp_canvas_kind);
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let updated = if let Some(state) = state.as_ref() {
+            conn.execute(
+                "UPDATE persona_canvases
+                 SET html = ?1,
+                     title = COALESCE(?2, title),
+                     kind = COALESCE(?3, kind),
+                     state_json = ?4,
+                     version = version + 1,
+                     updated_at = ?5
+                 WHERE id = ?6 AND chat_id = ?7 AND persona_id = ?8",
+                params![html, title, kind, state, now, canvas_id, chat_id, persona_id],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE persona_canvases
+                 SET html = ?1,
+                     title = COALESCE(?2, title),
+                     kind = COALESCE(?3, kind),
+                     version = version + 1,
+                     updated_at = ?4
+                 WHERE id = ?5 AND chat_id = ?6 AND persona_id = ?7",
+                params![html, title, kind, now, canvas_id, chat_id, persona_id],
+            )?
+        };
+        if updated == 0 {
+            return Err(FinallyAValueBotError::ToolExecution(
+                "canvas not found".into(),
+            ));
+        }
+        drop(conn);
+        self.get_persona_canvas(chat_id, persona_id, canvas_id)?
+            .ok_or_else(|| FinallyAValueBotError::ToolExecution("canvas not found".into()))
+    }
+
+    pub fn patch_persona_canvas_state(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        canvas_id: &str,
+        state_json: &str,
+    ) -> Result<PersonaCanvas, FinallyAValueBotError> {
+        let state = validate_canvas_state_json(state_json)?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.execute(
+            "UPDATE persona_canvases
+             SET state_json = ?1, updated_at = ?2
+             WHERE id = ?3 AND chat_id = ?4 AND persona_id = ?5",
+            params![state, now, canvas_id, chat_id, persona_id],
+        )?;
+        if updated == 0 {
+            return Err(FinallyAValueBotError::ToolExecution(
+                "canvas not found".into(),
+            ));
+        }
+        drop(conn);
+        self.get_persona_canvas(chat_id, persona_id, canvas_id)?
+            .ok_or_else(|| FinallyAValueBotError::ToolExecution("canvas not found".into()))
+    }
+
+    pub fn patch_persona_canvas_meta(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        canvas_id: &str,
+        title: Option<&str>,
+        pinned: Option<bool>,
+        state_json: Option<&str>,
+    ) -> Result<PersonaCanvas, FinallyAValueBotError> {
+        if title.is_none() && pinned.is_none() && state_json.is_none() {
+            return self
+                .get_persona_canvas(chat_id, persona_id, canvas_id)?
+                .ok_or_else(|| FinallyAValueBotError::ToolExecution("canvas not found".into()));
+        }
+        let state = match state_json {
+            Some(raw) => Some(validate_canvas_state_json(raw)?),
+            None => None,
+        };
+        let title = title.map(clamp_canvas_title);
+        let pinned_i = pinned.map(|v| if v { 1_i64 } else { 0_i64 });
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.execute(
+            "UPDATE persona_canvases
+             SET title = COALESCE(?1, title),
+                 pinned = COALESCE(?2, pinned),
+                 state_json = COALESCE(?3, state_json),
+                 updated_at = ?4
+             WHERE id = ?5 AND chat_id = ?6 AND persona_id = ?7",
+            params![title, pinned_i, state, now, canvas_id, chat_id, persona_id],
+        )?;
+        if updated == 0 {
+            return Err(FinallyAValueBotError::ToolExecution(
+                "canvas not found".into(),
+            ));
+        }
+        drop(conn);
+        self.get_persona_canvas(chat_id, persona_id, canvas_id)?
+            .ok_or_else(|| FinallyAValueBotError::ToolExecution("canvas not found".into()))
+    }
+
+    pub fn delete_persona_canvas(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        canvas_id: &str,
+    ) -> Result<bool, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute(
+            "DELETE FROM persona_canvases
+             WHERE id = ?1 AND chat_id = ?2 AND persona_id = ?3",
+            params![canvas_id, chat_id, persona_id],
+        )?;
+        Ok(deleted > 0)
+    }
 }
 
 const TOPIC_MESSAGE_SCOPE_SQL: &str = "chat_id = ?1 AND persona_id = ?2
@@ -11903,5 +12232,80 @@ mod tests {
             "2026-01-01T00:03:00Z",
             "d",
         ));
+    }
+
+    #[test]
+    fn test_persona_canvases_crud_session_isolation_and_pin_order() {
+        let (db, dir) = test_db();
+        let pid = test_persona(&db, 42);
+        let main = db
+            .create_persona_canvas(
+                42,
+                pid,
+                None,
+                "Main board",
+                "dashboard",
+                "<p>main</p>",
+                r#"{"a":1}"#,
+            )
+            .unwrap();
+        assert_eq!(main.version, 1);
+        assert!(main.session_id.is_none());
+
+        let session = db
+            .create_persona_canvas(
+                42,
+                pid,
+                Some("sess-1"),
+                "Session board",
+                "html",
+                "<p>session</p>",
+                "{}",
+            )
+            .unwrap();
+        assert_eq!(session.session_id.as_deref(), Some("sess-1"));
+
+        assert_eq!(db.list_persona_canvases(42, pid, None).unwrap().len(), 1);
+        assert_eq!(
+            db.list_persona_canvases(42, pid, Some("sess-1"))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let updated = db
+            .update_persona_canvas_html(
+                42,
+                pid,
+                &main.id,
+                "<p>main2</p>",
+                Some("Main board 2"),
+                None,
+                Some(r#"{"a":2}"#),
+            )
+            .unwrap();
+        assert_eq!(updated.version, 2);
+        assert_eq!(updated.title, "Main board 2");
+
+        let patched = db
+            .patch_persona_canvas_state(42, pid, &main.id, r#"{"a":3}"#)
+            .unwrap();
+        assert_eq!(patched.version, 2);
+        assert!(patched.state_json.contains('3'));
+
+        let second = db
+            .create_persona_canvas(42, pid, None, "Later", "html", "<p>x</p>", "{}")
+            .unwrap();
+        db.patch_persona_canvas_meta(42, pid, &second.id, None, Some(true), None)
+            .unwrap();
+        let listed = db.list_persona_canvases(42, pid, None).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, second.id);
+        assert!(listed[0].pinned);
+
+        assert!(db.delete_persona_canvas(42, pid, &main.id).unwrap());
+        assert!(db.get_persona_canvas(42, pid, &main.id).unwrap().is_none());
+        assert_eq!(db.list_persona_canvases(42, pid, None).unwrap().len(), 1);
+        cleanup(&dir);
     }
 }

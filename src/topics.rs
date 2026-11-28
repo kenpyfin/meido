@@ -4,7 +4,6 @@
 //! never rewrites a closed topic or a topic the user has edited. Model output
 //! that fails validation is dropped; the previous rows stay as they were.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -336,6 +335,7 @@ pub fn seed_system_llm_from_env(
 const WINDOW_LIMIT: usize = 40;
 const BATCHES_PER_RUN: usize = 3;
 const PROMPT_CHARS: usize = 240;
+#[allow(dead_code)] // Kept for a possible manual/scheduled TopicSplit re-enable.
 const RECENT_SCOPE_DAYS: i64 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,51 +442,8 @@ fn finish(scope: &TopicScope) {
     }
 }
 
-pub async fn segment_due_tick(state: &std::sync::Arc<AppState>) {
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-    if RUNNING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    struct Clear;
-    impl Drop for Clear {
-        fn drop(&mut self) {
-            RUNNING.store(false, Ordering::Release);
-        }
-    }
-    let _clear = Clear;
-
-    let since = (Utc::now() - chrono::Duration::days(RECENT_SCOPE_DAYS)).to_rfc3339();
-    let db = state.db.clone();
-    let scopes = match call_blocking(db, move |db| db.list_recent_topic_scopes(&since, 20)).await {
-        Ok(scopes) => scopes,
-        Err(e) => {
-            warn!("topic scope scan failed: {e}");
-            return;
-        }
-    };
-    for scope in scopes {
-        if persona_has_active_work(state, scope.chat_id, scope.persona_id).await {
-            continue;
-        }
-        match segment_scope(state, &scope, TopicTrigger::Scheduled).await {
-            Ok(
-                SegmentStatus::SkippedDebounced
-                | SegmentStatus::SkippedNothing
-                | SegmentStatus::SkippedInFlight
-                | SegmentStatus::SkippedBusy,
-            ) => continue,
-            Ok(SegmentStatus::Updated | SegmentStatus::Unchanged) => break,
-            Ok(SegmentStatus::FailedClosed) => break,
-            Err(e) => {
-                warn!(
-                    chat_id = scope.chat_id,
-                    persona_id = scope.persona_id,
-                    "topic segmentation failed: {e}"
-                );
-                break;
-            }
-        }
-    }
+pub async fn segment_due_tick(_state: &std::sync::Arc<AppState>) {
+    // Background TopicSplit is disabled; Interactive Canvas replaced the auto topic rail.
 }
 
 pub async fn segment_scope(
