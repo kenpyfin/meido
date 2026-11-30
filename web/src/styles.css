@@ -3995,9 +3995,10 @@ html.dark[data-ui-theme^="lit"] .mc-run-sheet-header [data-slot="dialog-descript
   flex: 0 0 15.5rem;
 }
 
+/* Visibility comes from Tailwind `hidden md:flex` on the slot — do not set
+   `display` here or it overrides `hidden` on phones and covers the service briefing. */
 .mc-canvas-rail-slot {
   position: relative;
-  display: flex;
   min-width: 0;
   flex: 0 0 auto;
 }
