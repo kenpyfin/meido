@@ -487,6 +487,23 @@ pub fn format_initial_llm_snapshot_json(
     tool_names: &[String],
     routing_v1: Option<&serde_json::Value>,
 ) -> String {
+    format_initial_llm_snapshot_json_with_turn(
+        system_prompt,
+        messages,
+        tool_names,
+        routing_v1,
+        None,
+    )
+}
+
+/// Same as [`format_initial_llm_snapshot_json`], with optional per-turn model/style metadata.
+pub fn format_initial_llm_snapshot_json_with_turn(
+    system_prompt: &str,
+    messages: &[Message],
+    tool_names: &[String],
+    routing_v1: Option<&serde_json::Value>,
+    turn_options: Option<&serde_json::Value>,
+) -> String {
     let messages_json: Vec<serde_json::Value> = messages.iter().map(snap_message).collect();
     let mut root = json!({
         "schema": "initial_llm_request_v1",
@@ -496,6 +513,9 @@ pub fn format_initial_llm_snapshot_json(
     });
     if let Some(routing) = routing_v1 {
         root["routing_v1"] = routing.clone();
+    }
+    if let Some(turn) = turn_options {
+        root["turn_options"] = turn.clone();
     }
     let mut s = serde_json::to_string_pretty(&root).unwrap_or_else(|_| "{}".to_string());
     if s.len() > MAX_INITIAL_LLM_SNAPSHOT_BYTES {
@@ -507,6 +527,29 @@ pub fn format_initial_llm_snapshot_json(
         s.push_str("\n…\n(snapshot truncated for storage)\n");
     }
     s
+}
+
+/// JSON fragment for Agent Run Debug describing composer turn overrides.
+pub fn turn_options_snapshot_json(
+    model_override: Option<&crate::agent::TurnModelOverride>,
+    style: crate::agent::TurnStyle,
+) -> Option<serde_json::Value> {
+    let has_override = model_override.is_some_and(|o| !o.is_empty());
+    if !has_override && style == crate::agent::TurnStyle::Default {
+        return None;
+    }
+    let mut obj = json!({
+        "style": style.as_str(),
+    });
+    if let Some(ov) = model_override.filter(|o| !o.is_empty()) {
+        obj["model_override"] = json!({
+            "provider": ov.provider_trimmed(),
+            "model": ov.model_trimmed(),
+            "base_url": ov.base_url_trimmed(),
+            "model_params": ov.model_params.clone(),
+        });
+    }
+    Some(obj)
 }
 
 /// Append one PDQE (or similar) step to an existing run markdown file.

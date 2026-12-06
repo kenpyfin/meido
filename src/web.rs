@@ -389,6 +389,12 @@ struct SendRequest {
     guest_persona_ids: Vec<i64>,
     #[serde(default)]
     attachments: Vec<SendAttachmentRequest>,
+    /// Per-turn model override from the composer. Does not mutate persona settings.
+    #[serde(default)]
+    model_override: Option<crate::agent::TurnModelOverride>,
+    /// Per-turn style/tone preset (`default`, `plan`, `rewrite`, `concise`, `thorough`).
+    #[serde(default)]
+    style: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1588,6 +1594,8 @@ async fn start_board_stage_inner(
         guest_persona_id: None,
         guest_persona_ids: Vec::new(),
         attachments: Vec::new(),
+        model_override: None,
+        style: None,
     };
     enqueue_persona_turn(
         state,
@@ -2418,6 +2426,8 @@ async fn api_subthread_stream(
                     tool_iteration_cap: None,
                     skip_recall: false,
                     inbound_user_message_id: None,
+                    model_override: None,
+                    turn_style: crate::agent::TurnStyle::Default,
                 },
                 None,
                 InboundImages::new(),
@@ -3506,6 +3516,8 @@ async fn send_and_store_response_with_events(
         })));
     }
 
+    let turn_model_override = body.model_override.clone().filter(|ov| !ov.is_empty());
+    let turn_style = crate::agent::TurnStyle::parse(body.style.as_deref());
     let agent_result = process_with_agent_with_events(
         &state.app_state,
         AgentRequestContext {
@@ -3522,6 +3534,9 @@ async fn send_and_store_response_with_events(
             tool_iteration_cap: None,
             skip_recall: false,
             inbound_user_message_id: Some(inbound_user_message_id),
+            // Host turn only; guest turns keep persona defaults (see collab::guest).
+            model_override: turn_model_override,
+            turn_style,
         },
         None,
         images,
@@ -4786,6 +4801,8 @@ async fn bootstrap_chat_session_context(
             tool_iteration_cap: None,
             skip_recall: false,
             inbound_user_message_id: None,
+            model_override: None,
+            turn_style: crate::agent::TurnStyle::Default,
         },
         Some(&bootstrap_prompt),
         InboundImages::new(),
@@ -12256,6 +12273,38 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use teloxide::Bot;
     use tower::ServiceExt;
+
+    #[test]
+    fn send_request_deserializes_without_turn_options() {
+        let req: SendRequest =
+            serde_json::from_str(r#"{"sender_name":"u","message":"hi"}"#).expect("legacy body");
+        assert!(req.model_override.is_none());
+        assert!(req.style.is_none());
+        assert_eq!(req.message, "hi");
+    }
+
+    #[test]
+    fn send_request_deserializes_model_override_and_style() {
+        let req: SendRequest = serde_json::from_value(json!({
+            "message": "plan this",
+            "style": "plan",
+            "model_override": {
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-5",
+                "model_params": [{"id":"thinking","value":"high"}]
+            }
+        }))
+        .expect("turn options body");
+        assert_eq!(req.style.as_deref(), Some("plan"));
+        let ov = req.model_override.expect("model_override");
+        assert_eq!(ov.provider_trimmed(), Some("anthropic"));
+        assert_eq!(ov.model_trimmed(), Some("claude-sonnet-4-5"));
+        assert!(!ov.is_empty());
+        assert_eq!(
+            crate::agent::TurnStyle::parse(req.style.as_deref()),
+            crate::agent::TurnStyle::Plan
+        );
+    }
 
     #[test]
     fn test_web_assets_embedded() {

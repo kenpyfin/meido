@@ -67,6 +67,9 @@ import { copyTextToClipboard } from '../lib/copy-to-clipboard'
 import { messageGroupClass, messageGroupPosition } from '../lib/message-group'
 
 import { formatMessageTimestamp, formatMessageTimestampTitle } from '../lib/format-message-time'
+import type { EngineId } from '../lib/agent-engine'
+import type { ComposerTurnOptions } from '../lib/turn-options'
+import { ComposerTurnControls } from './composer-turn-controls'
 
 /** Module-scoped so ThreadPane re-renders do not remount every markdown message (legacy UI). */
 const LegacyMarkdownText = makeMarkdownText({
@@ -179,6 +182,9 @@ type ThreadPaneUiContextValue = {
   composerNotice?: ComposerNotice | null
   rewrittenMessages?: Record<string, { original: string; rewritten: string }>
   autoFocusComposer?: boolean
+  turnEngine?: EngineId
+  turnOptions?: ComposerTurnOptions
+  onTurnOptionsChange?: (next: ComposerTurnOptions) => void
 }
 
 const ThreadPaneUiContext = React.createContext<ThreadPaneUiContextValue>({
@@ -207,6 +213,9 @@ const ThreadPaneUiContext = React.createContext<ThreadPaneUiContextValue>({
   composerNotice: null,
   rewrittenMessages: undefined,
   autoFocusComposer: true,
+  turnEngine: 'classic',
+  turnOptions: undefined,
+  onTurnOptionsChange: undefined,
 })
 
 function ComposerQuotePreview() {
@@ -1005,6 +1014,11 @@ export type ThreadPaneProps = {
   focusSlot?: React.ReactNode
   /** Replaces the composer while focusSlot is shown. */
   composerSlot?: React.ReactNode
+  /** Effective agent engine for the active persona (drives composer model list). */
+  turnEngine?: EngineId
+  /** Sticky per-turn model/style selection for the composer. */
+  turnOptions?: ComposerTurnOptions
+  onTurnOptionsChange?: (next: ComposerTurnOptions) => void
 }
 
 /**
@@ -1154,6 +1168,9 @@ function DraftAwareComposer() {
     hostPersonaId,
     composerNotice,
     autoFocusComposer,
+    turnEngine,
+    turnOptions,
+    onTurnOptionsChange,
   } = React.useContext(ThreadPaneUiContext)
   const aui = useAui()
   const composerText = useAuiState(({ composer }) => composer.text)
@@ -1251,6 +1268,14 @@ function DraftAwareComposer() {
           {notice.text}
         </div>
       ) : null}
+      {turnOptions && onTurnOptionsChange ? (
+        <ComposerTurnControls
+          personaId={hostPersonaId ?? null}
+          engine={turnEngine ?? 'classic'}
+          options={turnOptions}
+          onChange={onTurnOptionsChange}
+        />
+      ) : null}
       {/* Custom composer so scroll-to-latest does not focus the textarea (opens mobile keyboard). */}
       <Composer.Root>
         <Composer.Attachments />
@@ -1316,6 +1341,9 @@ export const ThreadPane = React.memo(function ThreadPane({
   rewrittenMessages,
   focusSlot = null,
   composerSlot = null,
+  turnEngine = 'classic',
+  turnOptions,
+  onTurnOptionsChange,
 }: ThreadPaneProps) {
   const threadUi = useThreadUiMode()
   const MarkdownTextComponent = threadUi === 'next' ? StreamdownMessageText : LegacyMarkdownText
@@ -1486,6 +1514,9 @@ export const ThreadPane = React.memo(function ThreadPane({
       composerNotice,
       rewrittenMessages,
       autoFocusComposer: !suppressAutoScroll,
+      turnEngine,
+      turnOptions,
+      onTurnOptionsChange,
     }),
     [
       activeSubthreadMessageId,
@@ -1513,6 +1544,9 @@ export const ThreadPane = React.memo(function ThreadPane({
       pendingReply,
       topicStarts,
       uploadHint,
+      turnEngine,
+      turnOptions,
+      onTurnOptionsChange,
     ],
   )
 

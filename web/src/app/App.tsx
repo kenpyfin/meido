@@ -15,6 +15,12 @@ import { GUEST_MAX_PER_TURN, GUEST_TURN_CAP_NOTICE, parseGuestMentions } from '.
 import { SubthreadSidePane } from '../components/subthread-side-pane'
 import { SideChatOverlay, useNarrowViewport } from '../components/side-chat-overlay'
 import { ThreadPane, type ComposerNotice } from '../components/thread-pane'
+import {
+  effectiveEngineForPersona,
+  readStoredTurnOptions,
+  writeStoredTurnOptions,
+  type ComposerTurnOptions,
+} from '../lib/turn-options'
 import { CanvasRail } from '../components/canvas-rail'
 import { MobileSheet } from '../components/mobile-sheet'
 import { useConfirmDialog } from '../components/confirm-dialog'
@@ -499,6 +505,29 @@ export function App({
     alertDraftRef.current = null
     setComposerAlert(null)
   }, [activePersonaId])
+
+  const [composerTurnOptions, setComposerTurnOptions] = useState<ComposerTurnOptions>(() =>
+    readStoredTurnOptions(activePersonaId),
+  )
+  useEffect(() => {
+    setComposerTurnOptions(readStoredTurnOptions(activePersonaId))
+  }, [activePersonaId])
+  const handleTurnOptionsChange = useCallback(
+    (next: ComposerTurnOptions) => {
+      setComposerTurnOptions(next)
+      writeStoredTurnOptions(activePersonaId, next)
+    },
+    [activePersonaId],
+  )
+  const activeTurnEngine = useMemo(
+    () =>
+      effectiveEngineForPersona(
+        personas.find((p) => p.id === activePersonaId) ?? null,
+      ),
+    [personas, activePersonaId],
+  )
+  const composerTurnOptionsRef = useRef(composerTurnOptions)
+  composerTurnOptionsRef.current = composerTurnOptions
 
   const side = useSideChats({
     activePersonaId,
@@ -1128,6 +1157,7 @@ export function App({
       try {
         setStatusText('Sending...')
         setError('')
+        const turn = composerTurnOptionsRef.current
         const sendBody: Record<string, unknown> = {
           chat_id: chatId,
           persona_id: activePersonaId,
@@ -1135,6 +1165,8 @@ export function App({
           message,
         }
         if (activeSessionIdRef.current) sendBody.session_id = activeSessionIdRef.current
+        if (turn.modelOverride) sendBody.model_override = turn.modelOverride
+        if (turn.style !== 'default') sendBody.style = turn.style
         const sendResponse = await api<{ run_id?: string }>('/api/send_stream', {
           method: 'POST',
           body: JSON.stringify(sendBody),
@@ -1210,12 +1242,15 @@ export function App({
             throw new Error('This chat is read-only. Switch to a web session or create a new chat to send messages.')
           }
 
+          const turn = composerTurnOptionsRef.current
           const sendBody: {
             chat_id?: number
             persona_id?: number
             sender_name: string
             message: string
             attachments?: SendAttachmentRef[]
+            model_override?: ComposerTurnOptions['modelOverride']
+            style?: string
           } = {
             sender_name: 'web-user',
             message: messageText,
@@ -1224,6 +1259,8 @@ export function App({
           if (activePersonaId != null && activePersonaId > 0) sendBody.persona_id = activePersonaId
           if (activeSessionIdRef.current) (sendBody as Record<string, unknown>).session_id = activeSessionIdRef.current
           if (attachments.length > 0) sendBody.attachments = attachments
+          if (turn.modelOverride) sendBody.model_override = turn.modelOverride
+          if (turn.style !== 'default') sendBody.style = turn.style
           const guestMentions = parseGuestMentions(messageText, personasRef.current, activePersonaId)
           if (guestMentions.speakers.length > GUEST_MAX_PER_TURN) {
             const threadKey = `${chatId ?? 0}:${activePersonaId ?? 0}`
@@ -2599,6 +2636,9 @@ export function App({
                       mentionPersonas={personas}
                       hostPersonaId={activePersonaId}
                       rewrittenMessages={rewrittenMessages}
+                      turnEngine={activeTurnEngine}
+                      turnOptions={composerTurnOptions}
+                      onTurnOptionsChange={handleTurnOptionsChange}
                       uploadHint={
                         statusText.startsWith('Uploading') || statusText.startsWith('Sending message')
                           ? statusText

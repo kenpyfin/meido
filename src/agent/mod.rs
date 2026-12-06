@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 mod agent_run_prep;
 pub(crate) use agent_run_prep::{prepare_agent_run, AgentRunPrep};
 
+pub(crate) mod turn_options;
+pub use turn_options::{TurnModelOverride, TurnStyle};
+
 pub(crate) mod hook_turn_bridge;
 pub(crate) use hook_turn_bridge::{
     assistant_text_defers_work, hook_event_summary, publish_hook_event, run_before_turn_hooks,
@@ -20,8 +23,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
 use crate::agent_history::{
-    format_initial_llm_snapshot_json, truncate_preview, write_agent_history_run, AgentRunRecord,
-    EvaluatorStepRecord, IterationRecord, ToolCallRecord,
+    format_initial_llm_snapshot_json_with_turn, truncate_preview, turn_options_snapshot_json,
+    write_agent_history_run, AgentRunRecord, EvaluatorStepRecord, IterationRecord, ToolCallRecord,
 };
 use crate::background_jobs::BackgroundJobControl;
 pub use crate::channels::inbound_images::InboundImages;
@@ -347,6 +350,10 @@ pub struct AgentRequestContext<'a> {
     pub skip_recall: bool,
     /// Stored user row to rewrite before history is loaded. `None` skips the rewrite.
     pub inbound_user_message_id: Option<String>,
+    /// Optional per-turn model override from the web composer. Never mutates persona settings.
+    pub model_override: Option<TurnModelOverride>,
+    /// Optional per-turn style/tone preset from the web composer.
+    pub turn_style: TurnStyle,
 }
 
 #[derive(Debug, Clone)]
@@ -552,11 +559,18 @@ pub(crate) async fn process_classic_agent_with_events(
 
     let strategy_llm = state
         .llm
-        .resolve_strategy_selection(persona_row.as_ref())
+        .resolve_strategy_selection_with_override(
+            persona_row.as_ref(),
+            context.model_override.as_ref(),
+        )
         .map_err(|e| anyhow::anyhow!("persona strategy LLM: {e}"))?;
     info!(
-        "Classic strategy LLM: chat_id={}, persona_id={}, provider={}, model={}",
-        chat_id, persona_id, strategy_llm.provider_id, strategy_llm.model
+        "Classic strategy LLM: chat_id={}, persona_id={}, provider={}, model={}, turn_override={}",
+        chat_id,
+        persona_id,
+        strategy_llm.provider_id,
+        strategy_llm.model,
+        context.model_override.is_some()
     );
     let persona_local = persona_row
         .as_ref()
@@ -854,6 +868,8 @@ pub(crate) async fn process_classic_agent_with_events(
         std::path::Path::new(&workspace_data_root_display),
         &locate_auth.external_roots,
     );
+    let system_prompt =
+        crate::agent::turn_options::append_turn_style_directive(&system_prompt, context.turn_style);
 
     // Background-job runs are detached and do not consume foreground chat context while running.
     // history_override (ephemeral sub-threads) supplies a pre-built conversation and skips DB load.
@@ -1119,11 +1135,13 @@ pub(crate) async fn process_classic_agent_with_events(
         Some(&mm_cfg_for_routing),
     );
     let routing_v1 = local_delegate_run_summary.routing_v1_json(&iter0_tier_snap);
-    let initial_llm_snapshot_json = format_initial_llm_snapshot_json(
+    let turn_meta = turn_options_snapshot_json(context.model_override.as_ref(), context.turn_style);
+    let initial_llm_snapshot_json = format_initial_llm_snapshot_json_with_turn(
         &system_prompt,
         &messages,
         &tool_names_list,
         Some(&routing_v1),
+        turn_meta.as_ref(),
     );
     info!(
         "Main agent loop starting: chat_id={}, persona_id={}, channel={}, max_iterations={}, tools=[{}], messages_in_context={}, system_prompt_len={}",

@@ -1172,6 +1172,27 @@ pub async fn run_cursor_engine(
             ));
         }
     };
+    // Per-turn composer override (does not mutate personas.cursor_sdk_model).
+    let settings = if let Some(ov) = context.model_override.as_ref().filter(|o| !o.is_empty()) {
+        let model = ov
+            .model_trimmed()
+            .map(str::to_string)
+            .unwrap_or_else(|| settings.sdk_model.clone());
+        let params_json = ov.cursor_model_params_json().or_else(|| {
+            if settings.sdk_model_params.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&settings.sdk_model_params).ok()
+            }
+        });
+        crate::cursor_engine_config::apply_persona_cursor_model_override(
+            settings,
+            Some(model.as_str()),
+            params_json.as_deref(),
+        )
+    } else {
+        settings
+    };
     if settings.sdk_model.trim().is_empty() {
         return Ok(cursor_engine_unavailable_result(
             &context,
@@ -1831,6 +1852,8 @@ mod tests {
             tool_iteration_cap: None,
             skip_recall: false,
             inbound_user_message_id: None,
+            model_override: None,
+            turn_style: crate::agent::TurnStyle::Default,
         };
         assert_eq!(
             cursor_session_scope(&ctx),

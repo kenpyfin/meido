@@ -714,6 +714,8 @@ async fn run_scheduled_agent_and_finalize(
                 tool_iteration_cap: None,
                 skip_recall: false,
                 inbound_user_message_id: None,
+                model_override: None,
+                turn_style: crate::agent::TurnStyle::Default,
             },
             Some(&prompt),
             crate::agent::InboundImages::new(),

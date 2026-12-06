@@ -3,7 +3,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::agent_history::{format_initial_llm_snapshot_json, truncate_preview};
+use super::turn_options::append_turn_style_directive;
+use crate::agent_history::{
+    format_initial_llm_snapshot_json_with_turn, truncate_preview, turn_options_snapshot_json,
+};
 use crate::channels::inbound_images::InboundImages;
 use crate::claude::{ContentBlock, Message, MessageContent};
 use crate::db::call_blocking;
@@ -231,6 +234,7 @@ pub async fn prepare_agent_run(
         Path::new(&workspace_data_root_display),
         &locate_auth.external_roots,
     );
+    let system_prompt = append_turn_style_directive(&system_prompt, context.turn_style);
 
     let mut messages = if context.is_background_job {
         Vec::new()
@@ -443,11 +447,13 @@ pub async fn prepare_agent_run(
     let iter0_tier = crate::local_delegate::RouteTarget::Strategy;
     let iter0_tier_snap = state.llm.tier_endpoint_snapshot(iter0_tier);
     let routing_v1 = local_delegate_run_summary.routing_v1_json(&iter0_tier_snap);
-    let initial_llm_snapshot_json = format_initial_llm_snapshot_json(
+    let turn_meta = turn_options_snapshot_json(context.model_override.as_ref(), context.turn_style);
+    let initial_llm_snapshot_json = format_initial_llm_snapshot_json_with_turn(
         &system_prompt,
         &messages,
         &tool_names_list,
         Some(&routing_v1),
+        turn_meta.as_ref(),
     );
 
     let user_msg_preview = messages

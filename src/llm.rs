@@ -776,6 +776,76 @@ impl LlmHandle {
         })
     }
 
+    /// Resolve classic chat model with an optional per-turn override.
+    /// The override never writes to persona settings; missing override fields fall back to the persona.
+    pub fn resolve_strategy_selection_with_override(
+        &self,
+        persona: Option<&crate::db::Persona>,
+        turn_override: Option<&crate::agent::TurnModelOverride>,
+    ) -> Result<StrategyLlmSelection, String> {
+        let Some(ov) = turn_override.filter(|o| !o.is_empty()) else {
+            return self.resolve_strategy_selection(persona);
+        };
+        if self.pin_strategy_client {
+            return self.resolve_strategy_selection(persona);
+        }
+
+        let persona_provider = persona
+            .and_then(|p| p.llm_provider_override.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let persona_model = persona
+            .and_then(|p| p.model_override.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let persona_base = persona
+            .and_then(|p| p.llm_base_url_override.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let provider_raw = ov.provider_trimmed().or(persona_provider).ok_or_else(|| {
+            "This turn has no provider. Set one on the Persona page or in the composer.".to_string()
+        })?;
+        let model_raw = ov.model_trimmed().or(persona_model).ok_or_else(|| {
+            "This turn has no model. Set one on the Persona page or in the composer.".to_string()
+        })?;
+
+        let provider_id = crate::llm_catalog::resolve_catalog_provider_id(provider_raw);
+        let local_base = if crate::llm_catalog::is_local_provider(&provider_id) {
+            Some(
+                ov.base_url_trimmed()
+                    .map(str::to_string)
+                    .or(persona_base)
+                    .ok_or_else(|| {
+                        "This turn uses a local provider and needs a base URL. Set it on the Persona page or in the composer."
+                            .to_string()
+                    })?,
+            )
+        } else {
+            None
+        };
+        let (provider_id, model, base_url) =
+            self.validate_selection(provider_id, model_raw.to_string(), local_base)?;
+
+        let mut cfg = self
+            .base_config
+            .read()
+            .map_err(|_| "config lock poisoned".to_string())?
+            .clone();
+        cfg.apply_llm_provider_switch(&provider_id, &model, base_url.as_deref());
+        let client = Arc::from(create_provider(&cfg));
+        let endpoint = Self::strategy_endpoint_for(&provider_id, base_url.as_deref());
+        Ok(StrategyLlmSelection {
+            provider_id,
+            model,
+            base_url,
+            endpoint,
+            client,
+            from_persona: false,
+        })
+    }
+
     /// Resolved provider/model/endpoint for a route target (for agent history and debugging).
     pub fn tier_endpoint_snapshot(
         &self,
@@ -4906,5 +4976,74 @@ mod tests {
         handle.apply_max_tokens(16384).unwrap();
         assert_eq!(handle.max_tokens(), 16384);
         assert_eq!(handle.base_config.read().unwrap().max_tokens, 16384);
+    }
+
+    fn test_persona_local(provider: &str, model: &str, base: &str) -> crate::db::Persona {
+        crate::db::Persona {
+            id: 1,
+            chat_id: 1,
+            name: "test".into(),
+            model_override: Some(model.into()),
+            recent_history_min_user: None,
+            recent_history_min_assistant: None,
+            operator_memo: None,
+            dense_delivery_enabled: false,
+            dense_delivery_messaging_max_chars: None,
+            dense_delivery_web_max_chars: None,
+            dense_delivery_summary_chars: None,
+            agent_engine_override: Some("classic".into()),
+            gemini_adk_topology: None,
+            cursor_sdk_model: None,
+            cursor_sdk_model_params: None,
+            llm_provider_override: Some(provider.into()),
+            llm_base_url_override: Some(base.into()),
+            local_delegate_base_url: None,
+            local_delegate_model: None,
+            local_delegate_tools_ok: None,
+            user_message_rewrite_enabled: false,
+        }
+    }
+
+    #[test]
+    fn resolve_strategy_selection_with_override_uses_turn_model_for_local() {
+        let mut config = crate::config::test_config();
+        config.workspace_dir = "/tmp".into();
+        let handle = LlmHandle::new(&config);
+        let persona = test_persona_local("ollama", "llama3", "http://127.0.0.1:11434");
+        let ov = crate::agent::TurnModelOverride {
+            provider: Some("ollama".into()),
+            model: Some("qwen2.5".into()),
+            base_url: Some("http://127.0.0.1:11434".into()),
+            model_params: None,
+        };
+        let sel = handle
+            .resolve_strategy_selection_with_override(Some(&persona), Some(&ov))
+            .expect("override");
+        assert_eq!(sel.model, "qwen2.5");
+        assert_eq!(sel.provider_id, "ollama");
+        assert!(!sel.from_persona);
+
+        let persona_only = handle
+            .resolve_strategy_selection_with_override(Some(&persona), None)
+            .expect("persona");
+        assert_eq!(persona_only.model, "llama3");
+        assert!(persona_only.from_persona);
+    }
+
+    #[test]
+    fn resolve_strategy_selection_with_override_rejects_empty_model() {
+        let mut config = crate::config::test_config();
+        config.workspace_dir = "/tmp".into();
+        let handle = LlmHandle::new(&config);
+        let ov = crate::agent::TurnModelOverride {
+            provider: Some("ollama".into()),
+            model: Some("".into()),
+            base_url: None,
+            model_params: None,
+        };
+        let err = handle
+            .resolve_strategy_selection_with_override(None, Some(&ov))
+            .expect_err("needs model");
+        assert!(err.to_lowercase().contains("model") || err.to_lowercase().contains("provider"));
     }
 }

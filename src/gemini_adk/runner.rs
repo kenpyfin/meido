@@ -81,7 +81,15 @@ pub async fn run_gemini_adk_engine(
         .await;
     }
 
-    let topology = load_topology_for_run(state, context.chat_id, context.persona_id).await?;
+    let mut topology = load_topology_for_run(state, context.chat_id, context.persona_id).await?;
+    // Per-turn composer override (does not mutate personas.gemini_adk_topology).
+    if let Some(model) = context
+        .model_override
+        .as_ref()
+        .and_then(|o| o.model_trimmed())
+    {
+        topology.default_model = model.to_string();
+    }
     let root_id = topology.root_agent_id.clone();
     let mut session: HashMap<String, serde_json::Value> = HashMap::new();
     session.insert("user_request".into(), json!(prep.latest_user_text.clone()));
