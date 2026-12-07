@@ -36,6 +36,7 @@ export type SettingsLedgerPage =
   | 'overview'
   | 'environment'
   | 'system-llm'
+  | 'coordinator'
   | 'connections'
   | 'integrations'
   | 'channels'

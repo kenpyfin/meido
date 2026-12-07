@@ -645,6 +645,8 @@ pub(crate) async fn ingest_wecom_incoming(
                     tool_iteration_cap: None,
                     skip_recall: false,
                     inbound_user_message_id: Some(inbound_user_message_id),
+                    model_override: None,
+                    turn_style: crate::agent::TurnStyle::Default,
                 },
                 None,
                 images,

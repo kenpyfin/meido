@@ -102,6 +102,10 @@ export async function fetchPersonasSnapshot(chatId: number): Promise<Persona[]> 
 export type OpsCollabCounts = {
   unreadRuns: number
   blockedItems: number
+  /** Briefings the Coordinator wrote that the operator has not played or dismissed. */
+  unreadBriefings: number
+  /** Master gate. False means no Coordinator UI renders and no Coordinator request is made. */
+  coordinatorEnabled: boolean
 }
 
 export type OpsPollBundle = {
@@ -120,7 +124,12 @@ export type OpsPollApiResponse = {
   active_count?: number
   personas_included?: boolean
   personas?: PersonaApiRow[]
-  collab?: { unread_runs?: number; blocked_items?: number }
+  collab?: {
+    unread_runs?: number
+    blocked_items?: number
+    unread_briefings?: number
+    coordinator_enabled?: boolean
+  }
 }
 
 export async function fetchOpsPollBundle(
@@ -150,6 +159,8 @@ export async function fetchOpsPollBundle(
     collab: {
       unreadRuns: data.collab?.unread_runs ?? 0,
       blockedItems: data.collab?.blocked_items ?? 0,
+      unreadBriefings: Math.max(0, Math.floor(data.collab?.unread_briefings ?? 0)),
+      coordinatorEnabled: data.collab?.coordinator_enabled === true,
     },
   }
 }

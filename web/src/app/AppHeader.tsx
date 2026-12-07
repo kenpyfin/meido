@@ -199,7 +199,7 @@ export const AppHeader = React.memo(function AppHeader({
                 className="mc-display-title mc-header-mobile-title flex min-h-10 min-w-0 flex-1 items-center gap-1 text-left text-[1.35rem] leading-none md:!hidden"
                 aria-expanded={mobileContextOpen}
                 aria-haspopup="dialog"
-                title="Session, topics, and view"
+                title="Session, canvas, and filters"
                 onClick={onOpenMobileContext}
               >
                 {activePersonaName ? (

@@ -10,7 +10,7 @@ import {
 import { ChevronDown } from 'lucide-react'
 import React from 'react'
 import type { InstallationStatus, QueueLane } from '../types'
-import { IconInbox } from './icons'
+import { IconCoordinator, IconInbox } from './icons'
 
 export type CockpitStatusChipProps = {
   queueLane: QueueLane | null
@@ -103,6 +103,10 @@ export type MobileOpsSheetProps = {
   onOpenQueue: () => void
   onOpenInbox: () => void
   inboxBadgeCount?: number
+  /** A row appears only when the Coordinator is on. */
+  coordinatorEnabled?: boolean
+  coordinatorBadgeCount?: number
+  onOpenCoordinator?: () => void
   schedulesBadgeCount?: number
   onOpenSchedules: () => void
   onOpenPrinciples: () => void
@@ -197,6 +201,9 @@ export function MobileOpsSheet({
   onOpenQueue,
   onOpenInbox,
   inboxBadgeCount = 0,
+  coordinatorEnabled = false,
+  coordinatorBadgeCount = 0,
+  onOpenCoordinator,
   schedulesBadgeCount = 0,
   onOpenSchedules,
   onOpenPrinciples,
@@ -232,6 +239,14 @@ export function MobileOpsSheet({
             badge={inboxBadgeCount}
             onClick={pick(onOpenInbox)}
           />
+          {coordinatorEnabled && onOpenCoordinator ? (
+            <OpsRow
+              icon={<IconCoordinator className="size-5 shrink-0" />}
+              label="Coordinator"
+              badge={coordinatorBadgeCount}
+              onClick={pick(onOpenCoordinator)}
+            />
+          ) : null}
           <OpsRow icon={<OpsGlyph d="M4 6h16M4 12h16M4 18h10" />} label="Queue" onClick={pick(onOpenQueue)} />
           <OpsRow icon={<OpsGlyph d="M8 7V3m8 4V3M4 11h16M6 5h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />} label="Schedules" badge={schedulesBadgeCount} onClick={pick(onOpenSchedules)} />
           <OpsRow icon={<OpsGlyph d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5" />} label="Principles" onClick={pick(onOpenPrinciples)} />

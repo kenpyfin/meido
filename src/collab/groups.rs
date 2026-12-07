@@ -328,6 +328,8 @@ async fn speak(
             tool_iteration_cap: Some(GROUP_TOOL_CAP),
             skip_recall: true,
             inbound_user_message_id: None,
+            model_override: None,
+            turn_style: crate::agent::TurnStyle::Default,
         },
         None,
         crate::agent::InboundImages::new(),

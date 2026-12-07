@@ -15,9 +15,13 @@ import { GUEST_MAX_PER_TURN, GUEST_TURN_CAP_NOTICE, parseGuestMentions } from '.
 import { SubthreadSidePane } from '../components/subthread-side-pane'
 import { SideChatOverlay, useNarrowViewport } from '../components/side-chat-overlay'
 import { ThreadPane, type ComposerNotice } from '../components/thread-pane'
-import { TopicFocusView } from '../components/topic-focus-view'
-import { TopicSessionAction } from '../components/topic-session-action'
-import { TopicOutlineRail } from '../components/topic-outline-rail'
+import {
+  effectiveEngineForPersona,
+  readStoredTurnOptions,
+  writeStoredTurnOptions,
+  type ComposerTurnOptions,
+} from '../lib/turn-options'
+import { CanvasRail } from '../components/canvas-rail'
 import { MobileSheet } from '../components/mobile-sheet'
 import { useConfirmDialog } from '../components/confirm-dialog'
 import { NewPersonaDialog } from '../components/new-persona-dialog'
@@ -45,10 +49,9 @@ import { useKeyboardShortcuts } from '../hooks/use-keyboard-shortcuts'
 import { useOperatorOps } from '../hooks/use-operator-ops'
 import { useOpsPoll } from '../hooks/use-ops-poll'
 import { useQueryClient } from '@tanstack/react-query'
-import { useConversationTopics } from '../hooks/use-conversation-topics'
-import { useTopicDossier } from '../hooks/use-topic-dossier'
+import { useCanvases } from '../hooks/use-canvases'
 import { usePersonaSession } from '../hooks/use-persona-session'
-import { conversationTopicsKey } from '../lib/conversation-topics'
+import { canvasesKey } from '../lib/canvases'
 import { watchRunStream, type StreamWatchOutcome } from '../lib/run-stream'
 import {
   dataUrlToFile,
@@ -58,15 +61,7 @@ import {
 } from '../lib/attachments'
 import { HISTORY_PAGE_SIZE } from './constants'
 import { resolveStoredSessionId } from '../lib/persona-storage'
-import {
-  activeDossierTopic,
-  dossierCursorKey,
-  readThreadSurface,
-  sideChatHost,
-  writeThreadSurface,
-  type DossierCursor,
-  type ThreadSurface,
-} from '../lib/topic-focus'
+import { sideChatHost } from '../lib/topic-focus'
 import {
   parseAgentHistoryMarkdown,
   parsePdqeSteps,
@@ -88,6 +83,10 @@ import {
 } from '../types'
 import type { PersonaLedgerPage, SettingsLedgerPage } from './dialogs/types'
 
+// Loaded only after the operator turns the Coordinator on. Off means none of it runs.
+const CoordinatorHost = lazy(() =>
+  import('../components/coordinator-voice/coordinator-host').then((m) => ({ default: m.CoordinatorHost })),
+)
 const GroupsWorkspace = lazy(() =>
   import('./workspaces/groups-workspace').then((mod) => ({ default: mod.GroupsWorkspace })),
 )
@@ -511,6 +510,29 @@ export function App({
     setComposerAlert(null)
   }, [activePersonaId])
 
+  const [composerTurnOptions, setComposerTurnOptions] = useState<ComposerTurnOptions>(() =>
+    readStoredTurnOptions(activePersonaId),
+  )
+  useEffect(() => {
+    setComposerTurnOptions(readStoredTurnOptions(activePersonaId))
+  }, [activePersonaId])
+  const handleTurnOptionsChange = useCallback(
+    (next: ComposerTurnOptions) => {
+      setComposerTurnOptions(next)
+      writeStoredTurnOptions(activePersonaId, next)
+    },
+    [activePersonaId],
+  )
+  const activeTurnEngine = useMemo(
+    () =>
+      effectiveEngineForPersona(
+        personas.find((p) => p.id === activePersonaId) ?? null,
+      ),
+    [personas, activePersonaId],
+  )
+  const composerTurnOptionsRef = useRef(composerTurnOptions)
+  composerTurnOptionsRef.current = composerTurnOptions
+
   const side = useSideChats({
     activePersonaId,
     activeSessionId,
@@ -539,21 +561,8 @@ export function App({
   const [rewrittenMessages, setRewrittenMessages] = useState<
     Record<string, { original: string; rewritten: string }>
   >({})
-  const [threadSurface, setThreadSurface] = useState<ThreadSurface>(() =>
-    readThreadSurface(typeof localStorage === 'undefined' ? null : localStorage),
-  )
-  const [dossierTopicId, setDossierTopicId] = useState<string | null>(null)
-  const [dossierCursor, setDossierCursor] = useState<DossierCursor>({ kind: 'latest' })
-  const [dossierHighlightId, setDossierHighlightId] = useState<string | null>(null)
-  const [dossierPageTopicId, setDossierPageTopicId] = useState<string | null>(null)
-  const threadSurfaceRef = useRef(threadSurface)
-  threadSurfaceRef.current = threadSurface
   const sideChatOpenerRef = useRef<HTMLElement | null>(null)
   const narrowViewport = useNarrowViewport()
-  const chooseThreadSurface = useCallback((next: ThreadSurface) => {
-    setThreadSurface(next)
-    writeThreadSurface(next, typeof localStorage === 'undefined' ? null : localStorage)
-  }, [])
   const rememberSideChatOpener = useCallback(() => {
     sideChatOpenerRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -660,9 +669,7 @@ export function App({
     async (messageId: string) => {
       rememberSideChatOpener()
       await openSideChatForAnchor(messageId)
-      if (threadSurfaceRef.current !== 'focus') {
-        void revealMessageInThread(messageId)
-      }
+      void revealMessageInThread(messageId)
     },
     [openSideChatForAnchor, rememberSideChatOpener, revealMessageInThread],
   )
@@ -676,9 +683,7 @@ export function App({
       if (targetSession !== (activeSessionId ?? null)) {
         await handleSelectSession(targetSession)
       }
-      if (threadSurfaceRef.current !== 'focus') {
-        void revealMessageInThread(sc.anchor_message_id)
-      }
+      void revealMessageInThread(sc.anchor_message_id)
     },
     [activeSessionId, handleSelectSession, openSideChatById, rememberSideChatOpener, revealMessageInThread],
   )
@@ -774,6 +779,7 @@ export function App({
   const [settingsError, setSettingsError] = useState('')
   const [settingsPage, setSettingsPage] = useState<SettingsLedgerPage>('overview')
   const [settingsReveal, setSettingsReveal] = useState(0)
+  const [coordinatorOpen, setCoordinatorOpen] = useState(false)
   const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
   const [personaError, setPersonaError] = useState('')
   const [personaPage, setPersonaPage] = useState<PersonaLedgerPage>('profile')
@@ -844,8 +850,7 @@ export function App({
   }, [desktopSidebarWidth])
 
   const docVisible = useDocumentVisible()
-  const [focusTopicId, setFocusTopicId] = useState<string | null>(null)
-  const [topicsSheetOpen, setTopicsSheetOpen] = useState(false)
+  const [canvasSheetOpen, setCanvasSheetOpen] = useState(false)
   const pendingRunsForActivePersona = useMemo(
     () =>
       pendingRuns.filter(
@@ -857,7 +862,7 @@ export function App({
     () => pendingRunsForActivePersona.some((r) => r.attached),
     [pendingRunsForActivePersona],
   )
-  const { queueLane, queueLanesAll, otherPersonasPending, backgroundActiveCount, backgroundJobs, queueSampledAt, unreadRuns, blockedItems, invalidateOps, clearUnreadRuns } =
+  const { queueLane, queueLanesAll, otherPersonasPending, backgroundActiveCount, backgroundJobs, queueSampledAt, unreadRuns, blockedItems, unreadBriefings, coordinatorEnabled, invalidateOps, clearUnreadRuns } =
     useOpsPoll({
       chatId,
       activePersonaId,
@@ -865,135 +870,13 @@ export function App({
       pendingRunsForActivePersona: pendingRunsForActivePersona.length,
       setPersonas,
     })
-  const topics = useConversationTopics(
+  const canvases = useCanvases(
     activePersonaId,
     activeSessionId,
     pendingRunsForActivePersona.length > 0 || (queueLane?.pending ?? 0) > 0,
   )
-  const topicStarts = useMemo(() => {
-    const starts: Record<string, { id: string; title: string }> = {}
-    for (const topic of topics.topics) {
-      starts[topic.start_message_id] = { id: topic.id, title: topic.title }
-    }
-    return starts
-  }, [topics.topics])
-  const dossierTopic = useMemo(
-    () => activeDossierTopic(topics.topics, dossierTopicId),
-    [dossierTopicId, topics.topics],
-  )
-  const dossierTopicPageId = dossierTopic?.id ?? null
-  if (dossierPageTopicId !== dossierTopicPageId) {
-    setDossierPageTopicId(dossierTopicPageId)
-    setDossierCursor({ kind: 'latest' })
-    setDossierHighlightId(null)
-  }
-  const dossierQuery = useTopicDossier(
-    activePersonaId,
-    activeSessionId,
-    dossierTopic?.id ?? null,
-    dossierCursor,
-    threadSurface === 'focus',
-  )
-  const handleTopicJump = useCallback((messageId: string) => {
-    if (threadSurfaceRef.current === 'focus') {
-      const topic = topics.topics.find((entry) => entry.start_message_id === messageId)
-      if (topic) {
-        setDossierTopicId(topic.id)
-        setFocusTopicId(topic.id)
-      }
-      return
-    }
-    void revealMessageInThread(messageId)
-  }, [revealMessageInThread, topics.topics])
-  const handleDossierEarlier = useCallback(() => {
-    const oldest = dossierQuery.data?.messages[0]?.id
-    if (!oldest) return
-    setDossierHighlightId(null)
-    setDossierCursor({ kind: 'before', messageId: oldest })
-  }, [dossierQuery.data?.messages])
-  const handleDossierLater = useCallback(() => {
-    const messages = dossierQuery.data?.messages ?? []
-    const newest = messages[messages.length - 1]?.id
-    if (!newest) return
-    setDossierHighlightId(null)
-    setDossierCursor({ kind: 'after', messageId: newest })
-  }, [dossierQuery.data?.messages])
-  const handleDossierAround = useCallback((messageId: string) => {
-    setDossierHighlightId(messageId)
-    setDossierCursor({ kind: 'around', messageId })
-  }, [])
-  const handleCreateTopicSession = useCallback(async (topicId?: string, title = '') => {
-    const id = topicId?.trim() || dossierTopic?.id
-    if (!id || chatId == null || activePersonaId == null) {
-      throw new Error('Choose a persona before starting a session')
-    }
-    const created = await handleCreateSession(title.trim(), false, { sourceTopicId: id })
-    if (!created) throw new Error('Could not create a session')
-    setTopicsSheetOpen(false)
-    chooseThreadSurface('transcript')
-  }, [activePersonaId, chatId, chooseThreadSurface, dossierTopic?.id, handleCreateSession])
-  useEffect(() => {
-    if (dossierQuery.isError && dossierCursor.kind !== 'latest') {
-      setDossierCursor({ kind: 'latest' })
-      setDossierHighlightId(null)
-    }
-  }, [dossierCursor.kind, dossierQuery.isError])
-  const handleRevealTopic = useCallback((topicId: string) => {
-    setFocusTopicId(topicId)
-  }, [])
-  const handleClearTopicFocus = useCallback(() => {
-    setFocusTopicId(null)
-  }, [])
-  const handleDeleteTopic = useCallback((topicId: string) => {
-    const topic = topics.topics.find((item) => item.id === topicId)
-    const title = topic?.title.trim() || 'this topic'
-    requestConfirm({
-      title: `Delete "${title}"?`,
-      description:
-        'This deletes the topic and every message in its range, including bookmarks and side chats anchored on those messages. This cannot be undone.',
-      confirmLabel: 'Delete topic and messages',
-      destructive: true,
-      onConfirm: async () => {
-        try {
-          const deleted = await topics.remove(topicId)
-          if (focusTopicId === topicId) setFocusTopicId(null)
-          if (dossierTopicId === topicId) setDossierTopicId(null)
-          await chat.loadHistory(chatId, activePersonaId, null, { replace: true })
-          if (activePersonaId != null) await ops.loadPersonaBulletin(activePersonaId)
-          toast.success(deleted === 1 ? 'Deleted 1 message' : `Deleted ${deleted} messages`)
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : 'Could not delete topic')
-        }
-      },
-    })
-  }, [
-    activePersonaId,
-    chat.loadHistory,
-    chatId,
-    dossierTopicId,
-    focusTopicId,
-    ops.loadPersonaBulletin,
-    requestConfirm,
-    topics.remove,
-    topics.topics,
-  ])
-  const handleSplitTopic = useCallback(async (messageId: string) => {
-    if (activePersonaId == null) return
-    const params = new URLSearchParams()
-    if (activeSessionId) params.set('session_id', activeSessionId)
-    const query = params.toString()
-    try {
-      await api(`/api/personas/${activePersonaId}/topics/split${query ? `?${query}` : ''}`, {
-        method: 'POST',
-        body: JSON.stringify({ message_id: messageId }),
-      })
-      await topics.invalidate()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not split topic')
-    }
-  }, [activePersonaId, activeSessionId, topics.invalidate])
-  const handleOpenTopics = useCallback(() => {
-    setTopicsSheetOpen(true)
+  const handleOpenCanvasSheet = useCallback(() => {
+    setCanvasSheetOpen(true)
   }, [])
 
   const queueDialogItems = useMemo(() => {
@@ -1176,9 +1059,8 @@ export function App({
         // History/bulletin sync failed; the next poll or Jump to latest still recovers.
       }
       void queryClient.invalidateQueries({
-        queryKey: conversationTopicsKey(pid, activeSessionIdRef.current),
+        queryKey: canvasesKey(pid, activeSessionIdRef.current),
       })
-      void queryClient.invalidateQueries({ queryKey: ['topicDossier', pid] })
     },
     [invalidateOps, loadHistory, loadPersonaBulletin, queryClient],
   )
@@ -1255,6 +1137,70 @@ export function App({
     [finishStreamWatch],
   )
 
+  const handleCanvasSend = useCallback(
+    async (prompt: string, payload?: unknown) => {
+      if (selectedSessionReadOnly) {
+        toast.error('This chat is read-only. Switch to a web session to send messages.')
+        return
+      }
+      if (chatId == null || activePersonaId == null || activePersonaId <= 0) {
+        toast.error('Choose a persona before sending from the canvas.')
+        return
+      }
+      const canvasTitle = canvases.selected?.title?.trim() || 'Canvas'
+      let message = `[Canvas: ${canvasTitle}] ${prompt.trim()}`
+      if (payload !== undefined) {
+        try {
+          const encoded = JSON.stringify(payload)
+          if (encoded && encoded !== '{}' && encoded !== 'null') {
+            message += `\n\n\`\`\`json\n${encoded.slice(0, 4000)}\n\`\`\``
+          }
+        } catch {
+          // Payload is optional context; skip if it cannot be serialized.
+        }
+      }
+      try {
+        setStatusText('Sending...')
+        setError('')
+        const turn = composerTurnOptionsRef.current
+        const sendBody: Record<string, unknown> = {
+          chat_id: chatId,
+          persona_id: activePersonaId,
+          sender_name: 'web-user',
+          message,
+        }
+        if (activeSessionIdRef.current) sendBody.session_id = activeSessionIdRef.current
+        if (turn.modelOverride) sendBody.model_override = turn.modelOverride
+        if (turn.style !== 'default') sendBody.style = turn.style
+        const sendResponse = await api<{ run_id?: string }>('/api/send_stream', {
+          method: 'POST',
+          body: JSON.stringify(sendBody),
+        })
+        const runId = sendResponse.run_id
+        if (!runId) throw new Error('missing run_id')
+        startBackgroundStreamWatch(runId, activePersonaId, chatId)
+        setStatusText('Queued')
+        void chat.loadHistory(chatId, activePersonaId)
+        void canvases.invalidate()
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setError(msg)
+        setStatusText('Error')
+        toast.error(msg)
+      }
+    },
+    [
+      activePersonaId,
+      canvases,
+      chat.loadHistory,
+      chatId,
+      selectedSessionReadOnly,
+      setError,
+      setStatusText,
+      startBackgroundStreamWatch,
+    ],
+  )
+
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
       run: async function* (options): AsyncGenerator<ChatModelRunResult, void> {
@@ -1301,12 +1247,15 @@ export function App({
             throw new Error('This chat is read-only. Switch to a web session or create a new chat to send messages.')
           }
 
+          const turn = composerTurnOptionsRef.current
           const sendBody: {
             chat_id?: number
             persona_id?: number
             sender_name: string
             message: string
             attachments?: SendAttachmentRef[]
+            model_override?: ComposerTurnOptions['modelOverride']
+            style?: string
           } = {
             sender_name: 'web-user',
             message: messageText,
@@ -1315,6 +1264,8 @@ export function App({
           if (activePersonaId != null && activePersonaId > 0) sendBody.persona_id = activePersonaId
           if (activeSessionIdRef.current) (sendBody as Record<string, unknown>).session_id = activeSessionIdRef.current
           if (attachments.length > 0) sendBody.attachments = attachments
+          if (turn.modelOverride) sendBody.model_override = turn.modelOverride
+          if (turn.style !== 'default') sendBody.style = turn.style
           const guestMentions = parseGuestMentions(messageText, personasRef.current, activePersonaId)
           if (guestMentions.speakers.length > GUEST_MAX_PER_TURN) {
             const threadKey = `${chatId ?? 0}:${activePersonaId ?? 0}`
@@ -2162,6 +2113,42 @@ export function App({
     setSettingsDialogOpen(true)
   }, [])
 
+  const handleToggleCoordinator = useCallback(() => {
+    setCoordinatorOpen((open) => !open)
+  }, [])
+  const handleOpenCoordinator = useCallback(() => {
+    setCoordinatorOpen(true)
+  }, [])
+  const handleCloseCoordinator = useCallback(() => {
+    setCoordinatorOpen(false)
+  }, [])
+  const handleOpenCoordinatorSettings = useCallback(() => {
+    openSettingsPage('coordinator')
+  }, [openSettingsPage])
+  const handleCoordinatorSwitchPersona = useCallback(
+    (personaId: number, sessionId?: string | null) => {
+      const target = personas.find((p) => p.id === personaId)
+      if (target) void switchPersona(target.name, { sessionId: sessionId ?? null })
+    },
+    [personas, switchPersona],
+  )
+  const handleCoordinatorOpsChanged = useCallback(() => {
+    void invalidateOps()
+  }, [invalidateOps])
+
+  // Settings saved elsewhere (wizard, Settings page) change the master gate. Refresh at once.
+  useEffect(() => {
+    const onChanged = () => void invalidateOps()
+    window.addEventListener('meido:coordinator-settings-changed', onChanged)
+    return () => window.removeEventListener('meido:coordinator-settings-changed', onChanged)
+  }, [invalidateOps])
+
+  useEffect(() => {
+    if (!coordinatorEnabled) {
+      setCoordinatorOpen(false)
+    }
+  }, [coordinatorEnabled])
+
   const handleOpenPersona = useCallback(() => {
     setSettingsDialogOpen(false)
     setPersonaError('')
@@ -2355,7 +2342,7 @@ export function App({
       onOpenMemory: handleOpenMemory,
       onOpenAgentHistory: handleOpenAgentHistory,
       agentHistoryDisabled,
-      onOpenTopics: handleOpenTopics,
+      onOpenTopics: handleOpenCanvasSheet,
     }),
     [
       queueLane,
@@ -2377,7 +2364,7 @@ export function App({
       handleOpenMemory,
       handleOpenAgentHistory,
       agentHistoryDisabled,
-      handleOpenTopics,
+      handleOpenCanvasSheet,
     ],
   )
 
@@ -2512,8 +2499,8 @@ export function App({
           >
             <AppHeader
               appearance={appearance}
-              mobileContextOpen={topicsSheetOpen}
-              onOpenMobileContext={handleOpenTopics}
+              mobileContextOpen={canvasSheetOpen}
+              onOpenMobileContext={handleOpenCanvasSheet}
               nav={appHeaderNav}
               session={appHeaderSession}
               toolbar={appHeaderToolbar}
@@ -2596,66 +2583,41 @@ export function App({
 
               <div className={sidebarMode === 'personas' ? 'flex min-h-0 min-w-0 flex-1 flex-col md:flex-row' : 'hidden'}>
                 {activePersonaId != null ? (
-                  <TopicOutlineRail
-                    className="mc-topic-rail-slot hidden md:flex"
-                    topics={topics.topics}
-                    segmenting={topics.segmenting}
-                    unsegmentedCount={topics.unsegmentedCount}
-                    loading={topics.loading}
-                    error={topics.error}
-                    focusTopicId={threadSurface === 'focus' ? (dossierTopic?.id ?? focusTopicId) : focusTopicId}
-                    onClearFocus={handleClearTopicFocus}
-                    onJump={handleTopicJump}
-                    onSelectSideChat={(id) => {
-                      void handleSelectSideChat(id)
-                    }}
-                    onRename={(topicId, title) => {
-                      void topics.rename(topicId, title).catch((err: unknown) => {
-                        toast.error(err instanceof Error ? err.message : 'Could not rename topic')
-                      })
-                    }}
-                    onTogglePin={(topicId, pinned) => {
-                      void topics.pin(topicId, pinned).catch((err: unknown) => {
-                        toast.error(err instanceof Error ? err.message : 'Could not pin topic')
-                      })
-                    }}
-                    onMerge={(topicId) => {
-                      void topics.merge(topicId).catch((err: unknown) => {
-                        toast.error(err instanceof Error ? err.message : 'Could not merge topics')
-                      })
-                    }}
-                    onDelete={handleDeleteTopic}
-                    onCreateSession={handleCreateTopicSession}
-                    onRefresh={() => {
-                      void topics.refresh().catch((err: unknown) => {
-                        toast.error(err instanceof Error ? err.message : 'Could not refresh topics')
-                      })
-                    }}
-                    enableSpy={threadSurface === 'transcript'}
-                  />
+                  <div className="mc-canvas-rail-slot hidden md:flex">
+                    <CanvasRail
+                      canvases={canvases.canvases}
+                      selected={canvases.selected}
+                      loading={canvases.loading}
+                      error={canvases.error}
+                      onSelect={canvases.select}
+                      onRename={(canvasId, title) =>
+                        canvases.rename(canvasId, title).catch((err: unknown) => {
+                          toast.error(err instanceof Error ? err.message : 'Could not rename canvas')
+                        })
+                      }
+                      onTogglePin={(canvasId, pinned) =>
+                        canvases.pin(canvasId, pinned).catch((err: unknown) => {
+                          toast.error(err instanceof Error ? err.message : 'Could not pin canvas')
+                        })
+                      }
+                      onDelete={(canvasId) =>
+                        canvases.remove(canvasId).catch((err: unknown) => {
+                          toast.error(err instanceof Error ? err.message : 'Could not delete canvas')
+                        })
+                      }
+                      onPatchState={(canvasId, state) =>
+                        canvases.patchState(canvasId, state).catch((err: unknown) => {
+                          toast.error(err instanceof Error ? err.message : 'Could not save canvas state')
+                        })
+                      }
+                      onCanvasSend={(prompt, payload) => {
+                        void handleCanvasSend(prompt, payload)
+                      }}
+                    />
+                  </div>
                 ) : null}
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col px-0 pb-1 md:px-1">
-                <div className="hidden items-center gap-1 px-2 pt-1 md:flex" aria-label="Conversation surface">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={threadSurface === 'focus' ? 'secondary' : 'ghost'}
-                    className="cursor-pointer"
-                    aria-pressed={threadSurface === 'focus'}
-                    onClick={() => chooseThreadSurface('focus')}
-                  >
-                    Focus
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={threadSurface === 'transcript' ? 'secondary' : 'ghost'}
-                    className="cursor-pointer"
-                    aria-pressed={threadSurface === 'transcript'}
-                    onClick={() => chooseThreadSurface('transcript')}
-                  >
-                    Transcript
-                  </Button>
+                <div className="hidden items-center gap-1 px-2 pt-1 md:flex" aria-label="Conversation filters">
                   <Button
                     type="button"
                     size="sm"
@@ -2712,53 +2674,12 @@ export function App({
                       suppressAutoScroll={jumpSuppressAutoScroll}
                       onTargetScrollHandled={handleTargetScrollHandled}
                       onShowShortcuts={handleShowShortcuts}
-                      topicStarts={topicStarts}
-                      onRevealTopic={handleRevealTopic}
-                      onSplitTopic={handleSplitTopic}
                       mentionPersonas={personas}
                       hostPersonaId={activePersonaId}
                       rewrittenMessages={rewrittenMessages}
-                      focusSlot={
-                        threadSurface === 'focus' ? (
-                          <TopicFocusView
-                            topicTitle={dossierTopic?.title ?? ''}
-                            assistantLabel={activePersonaName || 'Assistant'}
-                            loading={dossierQuery.isLoading}
-                            error={
-                              dossierQuery.error instanceof Error
-                                ? dossierQuery.error.message
-                                : dossierQuery.error
-                                  ? 'Could not load this topic'
-                                  : ''
-                            }
-                            segmenting={topics.segmenting || Boolean(dossierQuery.data?.segmenting)}
-                            dossier={dossierQuery.data ?? null}
-                            pageKey={`${dossierTopic?.id ?? ''}:${dossierCursorKey(dossierCursor)}`}
-                            highlightMessageId={dossierHighlightId}
-                            paging={dossierQuery.isFetching}
-                            onSelectSideChat={(id) => {
-                              void handleSelectSideChat(id)
-                            }}
-                            onRetry={() => {
-                              setDossierCursor({ kind: 'latest' })
-                              void dossierQuery.refetch()
-                            }}
-                            onEarlier={handleDossierEarlier}
-                            onLater={handleDossierLater}
-                            onOpenAround={handleDossierAround}
-                            onHighlight={setDossierHighlightId}
-                          />
-                        ) : null
-                      }
-                      composerSlot={
-                        threadSurface === 'focus' ? (
-                          <TopicSessionAction
-                            topicTitle={dossierTopic?.title ?? ''}
-                            disabled={!dossierTopic}
-                            onCreate={handleCreateTopicSession}
-                          />
-                        ) : null
-                      }
+                      turnEngine={activeTurnEngine}
+                      turnOptions={composerTurnOptions}
+                      onTurnOptionsChange={handleTurnOptionsChange}
                       uploadHint={
                         statusText.startsWith('Uploading') || statusText.startsWith('Sending message')
                           ? statusText
@@ -2766,7 +2687,7 @@ export function App({
                       }
                     />
                   </ResizablePanel>
-                  {sideChatHost(threadSurface) === 'split' && activeSideChat ? (
+                  {sideChatHost('transcript') === 'split' && activeSideChat && !narrowViewport ? (
                     <>
                       <ResizableHandle withHandle className="hidden md:flex" />
                       <ResizablePanel
@@ -2799,7 +2720,7 @@ export function App({
                     </>
                   ) : null}
                 </ResizablePanelGroup>
-                {sideChatHost(threadSurface) === 'overlay' && activeSideChat ? (
+                {(narrowViewport || sideChatHost('transcript') === 'overlay') && activeSideChat ? (
                   <SideChatOverlay onClose={closeSideChat}>
                     <SubthreadSidePane
                       key={activeSideChat.id}
@@ -2857,10 +2778,10 @@ export function App({
 
       </div>
       <MobileSheet
-        open={topicsSheetOpen}
-        onOpenChange={setTopicsSheetOpen}
-        title="Session and topics"
-        description="Choose a session, change the thread view, or jump to a topic."
+        open={canvasSheetOpen}
+        onOpenChange={setCanvasSheetOpen}
+        title="Session and canvas"
+        description="Choose a session or open an interactive canvas mini-app."
       >
         {activePersonaId != null ? (
           <div className="flex flex-col gap-4">
@@ -2871,7 +2792,7 @@ export function App({
                 sessions={chatSessions}
                 activeSessionId={activeSessionId}
                 onSelectSession={(sessionId) => {
-                  setTopicsSheetOpen(false)
+                  setCanvasSheetOpen(false)
                   void handleSelectSession(sessionId)
                 }}
                 onCreateSession={handleCreateSession}
@@ -2884,31 +2805,13 @@ export function App({
                 activeSideChatId={activeSideChat?.id ?? null}
                 loading={sideChatsLoading}
                 onSelect={(id) => {
-                  setTopicsSheetOpen(false)
+                  setCanvasSheetOpen(false)
                   void handleSelectSideChat(id)
                 }}
                 onDelete={deleteSideChat}
               />
             </div>
-            <div className="flex flex-wrap gap-1" aria-label="Conversation surface">
-              <Button
-                type="button"
-                size="sm"
-                variant={threadSurface === 'focus' ? 'secondary' : 'ghost'}
-                aria-pressed={threadSurface === 'focus'}
-                onClick={() => chooseThreadSurface('focus')}
-              >
-                Focus
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={threadSurface === 'transcript' ? 'secondary' : 'ghost'}
-                aria-pressed={threadSurface === 'transcript'}
-                onClick={() => chooseThreadSurface('transcript')}
-              >
-                Transcript
-              </Button>
+            <div className="flex flex-wrap gap-1" aria-label="Conversation filters">
               <Button
                 type="button"
                 size="sm"
@@ -2919,49 +2822,41 @@ export function App({
                 {hideScheduled ? 'Scheduled hidden' : 'Hide scheduled'}
               </Button>
             </div>
-          <TopicOutlineRail
-            variant="sheet"
-            topics={topics.topics}
-            segmenting={topics.segmenting}
-            unsegmentedCount={topics.unsegmentedCount}
-            loading={topics.loading}
-            error={topics.error}
-            focusTopicId={threadSurface === 'focus' ? (dossierTopic?.id ?? focusTopicId) : focusTopicId}
-            onClearFocus={handleClearTopicFocus}
-            onJump={(messageId) => {
-              setTopicsSheetOpen(false)
-              handleTopicJump(messageId)
-            }}
-            onSelectSideChat={(id) => {
-              setTopicsSheetOpen(false)
-              void handleSelectSideChat(id)
-            }}
-            onRename={(topicId, title) => {
-              void topics.rename(topicId, title).catch((err: unknown) => {
-                toast.error(err instanceof Error ? err.message : 'Could not rename topic')
-              })
-            }}
-            onTogglePin={(topicId, pinned) => {
-              void topics.pin(topicId, pinned).catch((err: unknown) => {
-                toast.error(err instanceof Error ? err.message : 'Could not pin topic')
-              })
-            }}
-            onMerge={(topicId) => {
-              void topics.merge(topicId).catch((err: unknown) => {
-                toast.error(err instanceof Error ? err.message : 'Could not merge topics')
-              })
-            }}
-            onDelete={handleDeleteTopic}
-            onCreateSession={handleCreateTopicSession}
-            onRefresh={() => {
-              void topics.refresh().catch((err: unknown) => {
-                toast.error(err instanceof Error ? err.message : 'Could not refresh topics')
-              })
-            }}
-          />
+            <CanvasRail
+              variant="sheet"
+              canvases={canvases.canvases}
+              selected={canvases.selected}
+              loading={canvases.loading}
+              error={canvases.error}
+              onSelect={canvases.select}
+              onRename={(canvasId, title) =>
+                canvases.rename(canvasId, title).catch((err: unknown) => {
+                  toast.error(err instanceof Error ? err.message : 'Could not rename canvas')
+                })
+              }
+              onTogglePin={(canvasId, pinned) =>
+                canvases.pin(canvasId, pinned).catch((err: unknown) => {
+                  toast.error(err instanceof Error ? err.message : 'Could not pin canvas')
+                })
+              }
+              onDelete={(canvasId) =>
+                canvases.remove(canvasId).catch((err: unknown) => {
+                  toast.error(err instanceof Error ? err.message : 'Could not delete canvas')
+                })
+              }
+              onPatchState={(canvasId, state) =>
+                canvases.patchState(canvasId, state).catch((err: unknown) => {
+                  toast.error(err instanceof Error ? err.message : 'Could not save canvas state')
+                })
+              }
+              onCanvasSend={(prompt, payload) => {
+                setCanvasSheetOpen(false)
+                void handleCanvasSend(prompt, payload)
+              }}
+            />
           </div>
         ) : (
-          <p className="text-sm text-[color:var(--mc-text-muted)]">Choose a persona to open sessions and topics.</p>
+          <p className="text-sm text-[color:var(--mc-text-muted)]">Choose a persona to open sessions and canvases.</p>
         )}
       </MobileSheet>
       <AppDialogs
@@ -3199,6 +3094,9 @@ export function App({
         onOpenQueue={() => setQueueDialogOpen(true)}
         onOpenInbox={() => setInboxDialogOpen(true)}
         inboxBadgeCount={inboxBadgeCount}
+        coordinatorEnabled={coordinatorEnabled}
+        coordinatorBadgeCount={unreadBriefings}
+        onOpenCoordinator={handleOpenCoordinator}
         schedulesBadgeCount={unreadRuns}
         onOpenSchedules={() => setSchedulesDialogOpen(true)}
         onOpenPrinciples={() => setAgentsMdOpen(true)}
@@ -3215,6 +3113,21 @@ export function App({
         onOpenSettings={handleOpenSettings}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {coordinatorEnabled ? (
+        <Suspense fallback={null}>
+          <CoordinatorHost
+            open={coordinatorOpen}
+            chatId={chatId}
+            personas={personas}
+            unreadBriefings={unreadBriefings}
+            onClose={handleCloseCoordinator}
+            onToggle={handleToggleCoordinator}
+            onOpenSettings={handleOpenCoordinatorSettings}
+            onSwitchPersona={handleCoordinatorSwitchPersona}
+            onOpsChanged={handleCoordinatorOpsChanged}
+          />
+        </Suspense>
+      ) : null}
       </TooltipProvider>
     
   )

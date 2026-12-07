@@ -57,6 +57,7 @@ pub(crate) struct WebState {
     run_hub: RunHub,
     request_hub: RequestHub,
     terminal_hub: TerminalHub,
+    pub(crate) coordinator_hub: crate::collab::voice_coordinator::CoordinatorHub,
     limits: WebLimits,
     /// Cache for `ensure_web_binding_for_universal` to avoid repeated DB writes on every
     /// `/api/history` poll while this server process is alive.
@@ -389,6 +390,16 @@ struct SendRequest {
     guest_persona_ids: Vec<i64>,
     #[serde(default)]
     attachments: Vec<SendAttachmentRequest>,
+    /// Per-turn model override from the composer. Does not mutate persona settings.
+    #[serde(default)]
+    model_override: Option<crate::agent::TurnModelOverride>,
+    /// Per-turn style/tone preset (`default`, `plan`, `rewrite`, `concise`, `thorough`).
+    #[serde(default)]
+    style: Option<String>,
+    /// Set by the Voice Coordinator when it dispatches this turn. Isolates the request quota
+    /// and marks the finished run for a spoken briefing.
+    #[serde(default)]
+    coordinator_dispatched: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -456,6 +467,28 @@ struct TopicsListQuery {
 struct TopicIdPathParams {
     persona_id: i64,
     topic_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CanvasIdPathParams {
+    persona_id: i64,
+    canvas_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CanvasesListQuery {
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CanvasPatchBody {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    pinned: Option<bool>,
+    #[serde(default)]
+    state_json: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1566,6 +1599,9 @@ async fn start_board_stage_inner(
         guest_persona_id: None,
         guest_persona_ids: Vec::new(),
         attachments: Vec::new(),
+        model_override: None,
+        style: None,
+        coordinator_dispatched: false,
     };
     enqueue_persona_turn(
         state,
@@ -1592,8 +1628,22 @@ async fn api_send_stream(
     }
 
     let chat_id = resolve_chat_id_for_web(body.chat_id, &state.app_state.config)?;
-    let key = format!("chat:{}", chat_id);
-    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
+    // Coordinator dispatches use their own quota so they never cost the operator a 429 in a
+    // normal persona chat. The browser sets the flag; it grants no extra privilege.
+    let coordinator_dispatched = body.coordinator_dispatched;
+    let key = if coordinator_dispatched {
+        format!("coord_dispatch:{chat_id}")
+    } else {
+        format!("chat:{chat_id}")
+    };
+    let effective_limits = if coordinator_dispatched {
+        let mut limits = state.limits.clone();
+        limits.max_inflight_per_session = limits.max_inflight_per_session.max(4);
+        limits
+    } else {
+        state.limits.clone()
+    };
+    if let Err((status, msg)) = state.request_hub.begin(&key, &effective_limits).await {
         info!(
             target: "web",
             endpoint = "/api/send_stream",
@@ -1634,7 +1684,10 @@ async fn api_send_stream(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         if let Err(msg) = checked {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
+            state
+                .request_hub
+                .end_with_limits(&key, &effective_limits)
+                .await;
             state.run_hub.remove_later(run_id, 0).await;
             let status = if msg.starts_with("Database error") {
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -1963,7 +2016,10 @@ async fn api_send_stream(
             limits.run_history_limit,
         )
         .await;
-    state.request_hub.end_with_limits(&key, &state.limits).await;
+    state
+        .request_hub
+        .end_with_limits(&key, &effective_limits)
+        .await;
     info!(
         target: "web",
         endpoint = "/api/send_stream",
@@ -2396,6 +2452,8 @@ async fn api_subthread_stream(
                     tool_iteration_cap: None,
                     skip_recall: false,
                     inbound_user_message_id: None,
+                    model_override: None,
+                    turn_style: crate::agent::TurnStyle::Default,
                 },
                 None,
                 InboundImages::new(),
@@ -2987,6 +3045,8 @@ async fn api_ops_poll(
         "collab": {
             "unread_runs": call_blocking(state.app_state.db.clone(), move |db| db.count_unread_runs(chat_id)).await.unwrap_or(0),
             "blocked_items": call_blocking(state.app_state.db.clone(), move |db| db.count_blocked_items(chat_id)).await.unwrap_or(0),
+            "unread_briefings": call_blocking(state.app_state.db.clone(), move |db| db.count_unread_coordinator_briefings(chat_id)).await.unwrap_or(0),
+            "coordinator_enabled": call_blocking(state.app_state.db.clone(), |db| Ok(crate::collab::voice_coordinator::is_enabled(db))).await.unwrap_or(false),
         },
     })))
 }
@@ -3484,6 +3544,8 @@ async fn send_and_store_response_with_events(
         })));
     }
 
+    let turn_model_override = body.model_override.clone().filter(|ov| !ov.is_empty());
+    let turn_style = crate::agent::TurnStyle::parse(body.style.as_deref());
     let agent_result = process_with_agent_with_events(
         &state.app_state,
         AgentRequestContext {
@@ -3500,6 +3562,9 @@ async fn send_and_store_response_with_events(
             tool_iteration_cap: None,
             skip_recall: false,
             inbound_user_message_id: Some(inbound_user_message_id),
+            // Host turn only; guest turns keep persona defaults (see collab::guest).
+            model_override: turn_model_override,
+            turn_style,
         },
         None,
         images,
@@ -3511,6 +3576,7 @@ async fn send_and_store_response_with_events(
     // User message is already stored. Never leave the turn without a bot row:
     // Cursor/sidecar errors used to return 500 here, so the stream flashed Error
     // and history polling then showed only the user message.
+    let agent_ok = agent_result.is_ok();
     let mut response = match agent_result {
         Ok(agent_out) => ensure_visible_turn_text(&agent_out.response),
         Err(e) => {
@@ -3573,6 +3639,20 @@ async fn send_and_store_response_with_events(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         response = delivery.response_for_client;
+        // A finished foreground turn. Handoff acks are skipped above; the background job
+        // briefs on true completion. No-op while the Coordinator is off.
+        if agent_ok {
+            crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                state.app_state.clone(),
+                chat_id,
+                persona_id,
+                body.session_id.clone(),
+                run_key.map(str::to_string),
+                raw_text.clone(),
+                response.clone(),
+                body.coordinator_dispatched,
+            );
+        }
     }
 
     let mut out = json!({
@@ -4764,6 +4844,8 @@ async fn bootstrap_chat_session_context(
             tool_iteration_cap: None,
             skip_recall: false,
             inbound_user_message_id: None,
+            model_override: None,
+            turn_style: crate::agent::TurnStyle::Default,
         },
         Some(&bootstrap_prompt),
         InboundImages::new(),
@@ -6008,23 +6090,8 @@ async fn api_persona_topics_list(
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // Auto TopicSplit backfill is disabled; Interactive Canvas replaced the topic rail.
     let in_flight = crate::topics::scope_in_flight(&scope);
-    if unsegmented > 0 && !in_flight {
-        let app = state.app_state.clone();
-        let backfill = scope.clone();
-        tokio::spawn(async move {
-            if let Err(e) =
-                crate::topics::segment_scope(&app, &backfill, crate::topics::TopicTrigger::Lazy)
-                    .await
-            {
-                tracing::warn!(
-                    chat_id = backfill.chat_id,
-                    persona_id = backfill.persona_id,
-                    "topic backfill failed: {e}"
-                );
-            }
-        });
-    }
     let mut grouped: Vec<Vec<&crate::db::SideChatBranch>> = vec![Vec::new(); topics.len()];
     for branch in &branches {
         if let Some(index) = topics
@@ -6404,6 +6471,141 @@ fn side_chat_to_json(sc: &crate::db::SideChat) -> serde_json::Value {
         "created_at": sc.created_at,
         "updated_at": sc.updated_at,
     })
+}
+
+fn persona_canvas_to_json(canvas: &crate::db::PersonaCanvas) -> serde_json::Value {
+    let state =
+        serde_json::from_str::<serde_json::Value>(&canvas.state_json).unwrap_or_else(|_| json!({}));
+    json!({
+        "id": canvas.id,
+        "chat_id": canvas.chat_id,
+        "persona_id": canvas.persona_id,
+        "session_id": canvas.session_id,
+        "title": canvas.title,
+        "kind": canvas.kind,
+        "html": canvas.html,
+        "state_json": state,
+        "pinned": canvas.pinned,
+        "version": canvas.version,
+        "created_at": canvas.created_at,
+        "updated_at": canvas.updated_at,
+    })
+}
+
+fn canvas_user_error(e: crate::error::FinallyAValueBotError) -> (StatusCode, String) {
+    let msg = e.to_string();
+    if msg.contains("not found") {
+        (StatusCode::NOT_FOUND, msg)
+    } else if msg.contains("exceeds") || msg.contains("not valid JSON") || msg.contains("must be") {
+        (StatusCode::BAD_REQUEST, msg)
+    } else {
+        (StatusCode::INTERNAL_SERVER_ERROR, msg)
+    }
+}
+
+async fn api_persona_canvases_list(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Path(path): Path<PersonaSideChatPathParams>,
+    Query(query): Query<CanvasesListQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let chat_id = ensure_persona(&state, &headers, path.persona_id).await?;
+    let session_id = crate::db::normalize_topic_session(query.session_id.as_deref());
+    let pid = path.persona_id;
+    let session_for_db = session_id.clone();
+    let canvases = call_blocking(state.app_state.db.clone(), move |db| {
+        db.list_persona_canvases(chat_id, pid, session_for_db.as_deref())
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "persona_id": path.persona_id,
+        "session_id": session_id,
+        "canvases": canvases.iter().map(persona_canvas_to_json).collect::<Vec<_>>(),
+    })))
+}
+
+async fn api_persona_canvases_get(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Path(path): Path<CanvasIdPathParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let chat_id = ensure_persona(&state, &headers, path.persona_id).await?;
+    let pid = path.persona_id;
+    let canvas_id = path.canvas_id.clone();
+    let canvas = call_blocking(state.app_state.db.clone(), move |db| {
+        db.get_persona_canvas(chat_id, pid, &canvas_id)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "canvas not found".into()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "canvas": persona_canvas_to_json(&canvas),
+    })))
+}
+
+async fn api_persona_canvases_patch(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Path(path): Path<CanvasIdPathParams>,
+    Json(body): Json<CanvasPatchBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let chat_id = ensure_persona(&state, &headers, path.persona_id).await?;
+    if body.title.is_none() && body.pinned.is_none() && body.state_json.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "provide title, pinned, and/or state_json".into(),
+        ));
+    }
+    let title = body
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let state_json = body
+        .state_json
+        .as_ref()
+        .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string()));
+    let pid = path.persona_id;
+    let canvas_id = path.canvas_id.clone();
+    let canvas = call_blocking(state.app_state.db.clone(), move |db| {
+        db.patch_persona_canvas_meta(
+            chat_id,
+            pid,
+            &canvas_id,
+            title.as_deref(),
+            body.pinned,
+            state_json.as_deref(),
+        )
+    })
+    .await
+    .map_err(canvas_user_error)?;
+    Ok(Json(json!({
+        "ok": true,
+        "canvas": persona_canvas_to_json(&canvas),
+    })))
+}
+
+async fn api_persona_canvases_delete(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Path(path): Path<CanvasIdPathParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let chat_id = ensure_persona(&state, &headers, path.persona_id).await?;
+    let pid = path.persona_id;
+    let canvas_id = path.canvas_id.clone();
+    let deleted = call_blocking(state.app_state.db.clone(), move |db| {
+        db.delete_persona_canvas(chat_id, pid, &canvas_id)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if !deleted {
+        return Err((StatusCode::NOT_FOUND, "canvas not found".into()));
+    }
+    Ok(Json(json!({ "ok": true, "deleted": true })))
 }
 
 async fn api_persona_side_chats_list(
@@ -11486,6 +11688,7 @@ pub async fn start_web_server(state: Arc<AppState>, listener: tokio::net::TcpLis
         run_hub: RunHub::default(),
         request_hub: RequestHub::default(),
         terminal_hub: TerminalHub::default(),
+        coordinator_hub: crate::collab::voice_coordinator::CoordinatorHub::new(&state),
         limits,
         web_binding_universal_done: Arc::new(Mutex::new(None)),
     };
@@ -12021,6 +12224,16 @@ fn build_router(web_state: WebState) -> Router {
             delete(api_persona_bookmarks_delete),
         )
         .route(
+            "/api/personas/:persona_id/canvases",
+            get(api_persona_canvases_list),
+        )
+        .route(
+            "/api/personas/:persona_id/canvases/:canvas_id",
+            get(api_persona_canvases_get)
+                .patch(api_persona_canvases_patch)
+                .delete(api_persona_canvases_delete),
+        )
+        .route(
             "/api/personas/:persona_id/topics",
             get(api_persona_topics_list),
         )
@@ -12104,6 +12317,38 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use teloxide::Bot;
     use tower::ServiceExt;
+
+    #[test]
+    fn send_request_deserializes_without_turn_options() {
+        let req: SendRequest =
+            serde_json::from_str(r#"{"sender_name":"u","message":"hi"}"#).expect("legacy body");
+        assert!(req.model_override.is_none());
+        assert!(req.style.is_none());
+        assert_eq!(req.message, "hi");
+    }
+
+    #[test]
+    fn send_request_deserializes_model_override_and_style() {
+        let req: SendRequest = serde_json::from_value(json!({
+            "message": "plan this",
+            "style": "plan",
+            "model_override": {
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-5",
+                "model_params": [{"id":"thinking","value":"high"}]
+            }
+        }))
+        .expect("turn options body");
+        assert_eq!(req.style.as_deref(), Some("plan"));
+        let ov = req.model_override.expect("model_override");
+        assert_eq!(ov.provider_trimmed(), Some("anthropic"));
+        assert_eq!(ov.model_trimmed(), Some("claude-sonnet-4-5"));
+        assert!(!ov.is_empty());
+        assert_eq!(
+            crate::agent::TurnStyle::parse(req.style.as_deref()),
+            crate::agent::TurnStyle::Plan
+        );
+    }
 
     #[test]
     fn test_web_assets_embedded() {
@@ -12506,12 +12751,14 @@ mod tests {
         limits: WebLimits,
     ) -> WebState {
         let state = test_state(llm);
+        let coordinator_hub = crate::collab::voice_coordinator::CoordinatorHub::new(&state);
         WebState {
             app_state: state,
             auth_token: Arc::new(std::sync::Mutex::new(auth_token)),
             run_hub: RunHub::default(),
             request_hub: RequestHub::default(),
             terminal_hub: TerminalHub::default(),
+            coordinator_hub,
             limits,
             web_binding_universal_done: Arc::new(Mutex::new(None)),
         }
@@ -13246,5 +13493,124 @@ mod tests {
                 .unwrap()
                 .len();
         assert_eq!(message_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_api_persona_canvases_list_patch_delete() {
+        let web_state = test_web_state(
+            test_llm_from_provider(Arc::new(DummyLlm)),
+            None,
+            WebLimits::default(),
+        );
+        let chat_id = web_state
+            .app_state
+            .config
+            .universal_chat_id
+            .unwrap_or(997894126_i64);
+        let db = web_state.app_state.db.clone();
+        let persona_id = db
+            .create_persona(chat_id, "canvas-owner", None)
+            .expect("create persona");
+        let canvas = db
+            .create_persona_canvas(
+                chat_id,
+                persona_id,
+                None,
+                "Scorer",
+                "html",
+                "<button>Go</button>",
+                r#"{"n":1}"#,
+            )
+            .unwrap();
+
+        let listed = api_persona_canvases_list(
+            HeaderMap::new(),
+            State(web_state.clone()),
+            Path(PersonaSideChatPathParams { persona_id }),
+            Query(CanvasesListQuery { session_id: None }),
+        )
+        .await
+        .expect("list ok")
+        .0;
+        let items = listed
+            .get("canvases")
+            .and_then(|v| v.as_array())
+            .expect("canvases array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].get("id").and_then(|v| v.as_str()),
+            Some(canvas.id.as_str())
+        );
+
+        let patched = api_persona_canvases_patch(
+            HeaderMap::new(),
+            State(web_state.clone()),
+            Path(CanvasIdPathParams {
+                persona_id,
+                canvas_id: canvas.id.clone(),
+            }),
+            Json(CanvasPatchBody {
+                title: Some("Scorer v2".into()),
+                pinned: Some(true),
+                state_json: Some(json!({"n": 2})),
+            }),
+        )
+        .await
+        .expect("patch ok")
+        .0;
+        let body = patched.get("canvas").expect("canvas");
+        assert_eq!(
+            body.get("title").and_then(|v| v.as_str()),
+            Some("Scorer v2")
+        );
+        assert_eq!(body.get("pinned").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(body.get("version").and_then(|v| v.as_i64()), Some(1));
+
+        let deleted = api_persona_canvases_delete(
+            HeaderMap::new(),
+            State(web_state.clone()),
+            Path(CanvasIdPathParams {
+                persona_id,
+                canvas_id: canvas.id.clone(),
+            }),
+        )
+        .await
+        .expect("delete ok")
+        .0;
+        assert_eq!(deleted.get("deleted").and_then(|v| v.as_bool()), Some(true));
+        assert!(db
+            .get_persona_canvas(chat_id, persona_id, &canvas.id)
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn test_api_persona_topics_list_does_not_spawn_backfill_flag() {
+        // Lazy TopicSplit backfill was removed; listing still returns topics without error.
+        let web_state = test_web_state(
+            test_llm_from_provider(Arc::new(DummyLlm)),
+            None,
+            WebLimits::default(),
+        );
+        let chat_id = web_state
+            .app_state
+            .config
+            .universal_chat_id
+            .unwrap_or(997894126_i64);
+        let db = web_state.app_state.db.clone();
+        let persona_id = db
+            .create_persona(chat_id, "topics-owner", None)
+            .expect("create persona");
+        let listed = api_persona_topics_list(
+            HeaderMap::new(),
+            State(web_state),
+            Path(PersonaSideChatPathParams { persona_id }),
+            Query(TopicsListQuery { session_id: None }),
+        )
+        .await
+        .expect("topics list ok")
+        .0;
+        assert_eq!(listed.get("ok").and_then(|v| v.as_bool()), Some(true));
+        assert!(listed.get("topics").and_then(|v| v.as_array()).is_some());
     }
 }

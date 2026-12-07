@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 mod agent_run_prep;
 pub(crate) use agent_run_prep::{prepare_agent_run, AgentRunPrep};
 
+pub(crate) mod turn_options;
+pub use turn_options::{TurnModelOverride, TurnStyle};
+
 pub(crate) mod hook_turn_bridge;
 pub(crate) use hook_turn_bridge::{
     assistant_text_defers_work, hook_event_summary, publish_hook_event, run_before_turn_hooks,
@@ -20,8 +23,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
 use crate::agent_history::{
-    format_initial_llm_snapshot_json, truncate_preview, write_agent_history_run, AgentRunRecord,
-    EvaluatorStepRecord, IterationRecord, ToolCallRecord,
+    format_initial_llm_snapshot_json_with_turn, truncate_preview, turn_options_snapshot_json,
+    write_agent_history_run, AgentRunRecord, EvaluatorStepRecord, IterationRecord, ToolCallRecord,
 };
 use crate::background_jobs::BackgroundJobControl;
 pub use crate::channels::inbound_images::InboundImages;
@@ -347,6 +350,10 @@ pub struct AgentRequestContext<'a> {
     pub skip_recall: bool,
     /// Stored user row to rewrite before history is loaded. `None` skips the rewrite.
     pub inbound_user_message_id: Option<String>,
+    /// Optional per-turn model override from the web composer. Never mutates persona settings.
+    pub model_override: Option<TurnModelOverride>,
+    /// Optional per-turn style/tone preset from the web composer.
+    pub turn_style: TurnStyle,
 }
 
 #[derive(Debug, Clone)]
@@ -552,11 +559,18 @@ pub(crate) async fn process_classic_agent_with_events(
 
     let strategy_llm = state
         .llm
-        .resolve_strategy_selection(persona_row.as_ref())
+        .resolve_strategy_selection_with_override(
+            persona_row.as_ref(),
+            context.model_override.as_ref(),
+        )
         .map_err(|e| anyhow::anyhow!("persona strategy LLM: {e}"))?;
     info!(
-        "Classic strategy LLM: chat_id={}, persona_id={}, provider={}, model={}",
-        chat_id, persona_id, strategy_llm.provider_id, strategy_llm.model
+        "Classic strategy LLM: chat_id={}, persona_id={}, provider={}, model={}, turn_override={}",
+        chat_id,
+        persona_id,
+        strategy_llm.provider_id,
+        strategy_llm.model,
+        context.model_override.is_some()
     );
     let persona_local = persona_row
         .as_ref()
@@ -854,6 +868,8 @@ pub(crate) async fn process_classic_agent_with_events(
         std::path::Path::new(&workspace_data_root_display),
         &locate_auth.external_roots,
     );
+    let system_prompt =
+        crate::agent::turn_options::append_turn_style_directive(&system_prompt, context.turn_style);
 
     // Background-job runs are detached and do not consume foreground chat context while running.
     // history_override (ephemeral sub-threads) supplies a pre-built conversation and skips DB load.
@@ -1119,11 +1135,13 @@ pub(crate) async fn process_classic_agent_with_events(
         Some(&mm_cfg_for_routing),
     );
     let routing_v1 = local_delegate_run_summary.routing_v1_json(&iter0_tier_snap);
-    let initial_llm_snapshot_json = format_initial_llm_snapshot_json(
+    let turn_meta = turn_options_snapshot_json(context.model_override.as_ref(), context.turn_style);
+    let initial_llm_snapshot_json = format_initial_llm_snapshot_json_with_turn(
         &system_prompt,
         &messages,
         &tool_names_list,
         Some(&routing_v1),
+        turn_meta.as_ref(),
     );
     info!(
         "Main agent loop starting: chat_id={}, persona_id={}, channel={}, max_iterations={}, tools=[{}], messages_in_context={}, system_prompt_len={}",
@@ -4659,6 +4677,7 @@ pub(super) fn build_system_prompt(
         ); **new** skills → activate `create-skill` then **`build_skill`**; **existing** skill changes are runtime-gated to require **`modify-skill`** activation in the same turn
 {sops_caps_line}- **Background:** `spawn_background_command` for long shell/code (tmux; separate completion message). **`register_tracked_job`** records an external id (e.g. ComfyUI `prompt_id`) so it appears in the same queue as shell jobs without blocking another background slot. Agent re-runs after timeout use background-handoff + handoff sentinel (web/scheduler). `list_background_jobs` is available via ops APIs; check cockpit/queue for active jobs.
 - **Memory / cockpit:** read_tiered_memory, write_tiered_memory, read_memory_state, validate_memory_state, write_memory_state, patch_memory_state, write_memory (chat_daily), update_bulletin_focus, add_todo, list_todos, complete_todo, read_agent_history
+- **Interactive Canvas (web):** `canvas_app` — create/update HTML mini-apps in the Canvas Rail beside chat (dashboards, tables, forms, calculators). Sandboxed, no CDN/network; use `window.meido` (state/setState/send/onState) and injected local helpers. Prefer a short chat reply plus a canvas when the user benefits from clicking/filtering.
 
 ## Conversation Memory
 - **Primary task**: Your goal for this turn is the `[current_request]` message at the end of the conversation. Answer that first; do not expand scope using bulletin, memory, or history unless `[current_request]` references those topics or needs recall to answer.
@@ -4694,6 +4713,12 @@ For serving files to users:
 - Background producers write their explicit output manifest to $ARTIFACT_MANIFEST. The server registers those files before completion delivery.
 - If publication tools are unavailable, a markdown link with the exact verified absolute local file path is supported by the delivery layer. Never use `file://` URLs or fabricate `/api/uploads/...` URLs. If publication fails, report the failure rather than claiming successful delivery.
 - When the user asks for a file you wrote or updated, publish its current contents and include its returned link in the same reply, together with the substantive explanation.
+
+## Interactive Canvas (web Canvas Rail)
+- When the user asks for a comparison, dashboard, form, checklist, calculator, or other clickable UI — or when a long markdown table would be hard to use — call `canvas_app` with action `create` (or `update` / `patch_state` for an existing canvas). Keep the chat reply short and point them at the Canvas Rail.
+- HTML runs sandboxed with **no network**. Do not use `<script src="https://...">` or external CDNs. Use vanilla HTML/CSS/JS, inline SVG/Canvas, and the injected helpers (`window.meidoHelpers` chart/sparkline/sortableTable when present).
+- Bridge API (injected): `window.meido.state`, `window.meido.setState(patch)`, `window.meido.send(prompt, payload)` to ask the assistant from a button, `window.meido.onState(cb)`, `window.meido.theme` (Lit Parlor CSS variables). Persist interactive selections with `setState`; only `send` when the user should trigger a model turn.
+- Scope is the current persona + chat session. Use `list` / `get` before updating. Prefer one focused mini-app over many.
 
 When using memory: canonical persona memory is in groups/{{chat_id}}/{{persona_id}}/memory_state.json, with append-only events in memory_events.jsonl. **Identity and Tier 1** (long-term facts, workflow principles) are compiled into the system prompt under **# Identity and long-term memory (Tier 1)**. Tier 2 **`sops`** are vault pointers (`id`, `vault_path`, `summary`) — when an SOP in `[persona_context]` matches the task, read `vault_path` and follow it; do not improvise. There is no `known_steps` field (legacy lines migrate into `sops` or Tier 1 principles on load). **Tier 2**, bulletin focus, operator focus, and bookmarks are in **[persona_context]**; Tier 3 only when needed. Tier 2 holds terminology, **SOPs**, and preferences — not active project status. Bulletin is the operator snapshot of recent focus; your task is always `[current_request]`. Tier 3 is short-lived scratch context and should not duplicate bulletin status lines. Memory is passive context: never proactively resume, check on, or continue work mentioned in memory unless the user explicitly asks about it. Use read_tiered_memory/write_tiered_memory for explicit tier edits and read_memory_state/validate_memory_state/write_memory_state/patch_memory_state for structured JSON edits. Use write_memory with scope 'chat_daily' to append to the daily log. Principles are in AGENTS.md at workspace root; do not overwrite them.
 

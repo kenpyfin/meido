@@ -175,6 +175,8 @@ pub async fn run_guest_turn(
                     tool_iteration_cap: None,
                     skip_recall: true,
                     inbound_user_message_id: None,
+                    model_override: None,
+                    turn_style: crate::agent::TurnStyle::Default,
                 },
                 None,
                 crate::agent::InboundImages::new(),

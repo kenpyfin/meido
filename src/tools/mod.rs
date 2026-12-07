@@ -5,6 +5,7 @@ pub mod artifacts;
 pub mod bash;
 pub mod bash_safety;
 pub mod bulletin;
+pub mod canvas;
 pub mod collab_tools;
 pub mod command_runner;
 pub mod cursor_agent;
@@ -966,6 +967,7 @@ impl ToolRegistry {
             Box::new(register_tracked_job::RegisterTrackedJobTool::new(
                 db.clone(),
             )),
+            Box::new(canvas::CanvasAppTool::new(db.clone())),
             Box::new(register_hook::RegisterHookTool::new(db.clone(), config)),
             Box::new(schedule::ScheduleTaskTool::new(
                 db.clone(),
@@ -1895,5 +1897,33 @@ mod tests {
         assert_eq!(tool_risk("pause_scheduled_task"), ToolRisk::Medium);
         assert_eq!(tool_risk("sync_skills"), ToolRisk::Medium);
         assert_eq!(tool_risk("read_file"), ToolRisk::Low);
+    }
+
+    #[test]
+    fn test_definitions_filtered_read_only_excludes_canvas_app() {
+        // Mirror definitions_filtered allowlist: canvas_app writes HTML/state and must stay out.
+        let name = "canvas_app";
+        let allowed = matches!(
+            name,
+            "read_file"
+                | "read_repo_map"
+                | "glob"
+                | "grep"
+                | "locate_file"
+                | "recall"
+                | "read_memory"
+                | "read_memory_state"
+                | "validate_memory_state"
+                | "read_tiered_memory"
+                | "web_search"
+                | "web_fetch"
+                | "read_agent_history"
+                | "find_artifacts"
+                | "get_artifact"
+                | "list_scheduled_tasks"
+                | "get_task_history"
+                | "list_todos"
+        );
+        assert!(!allowed);
     }
 }

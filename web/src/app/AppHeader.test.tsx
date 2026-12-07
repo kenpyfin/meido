@@ -255,3 +255,15 @@ describe('AppHeader three-cluster desktop toolbar and Records menu', () => {
     expect(itemLabels).toEqual(['Schedules', 'Artifacts', 'Terminal'])
   })
 })
+
+describe('AppHeader and the Coordinator', () => {
+  it('has no Coordinator button. The floating mascot opens the tray instead', async () => {
+    await act(async () => {
+      root.render(<AppHeader {...makeProps()} />)
+    })
+    const attention = container.querySelector('[data-cluster="attention"]')
+    expect(attention?.textContent).not.toContain('Coordinator')
+    expect(container.querySelector('button[aria-label^="Coordinator"]')).toBeNull()
+    expect(attention?.textContent).toContain('Inbox')
+  })
+})

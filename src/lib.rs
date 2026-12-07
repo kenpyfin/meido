@@ -75,6 +75,7 @@ pub mod transcribe;
 pub mod user_message_rewrite;
 pub mod web;
 pub mod web_collab;
+pub mod web_coordinator;
 pub mod web_terminal;
 pub use channels::discord;
 pub use channels::telegram;

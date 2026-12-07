@@ -2,12 +2,27 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { saveCoordinatorSettings } from '@/lib/coordinator-voice/coordinator-api'
+import { CoordinatorModelFields } from './coordinator-voice/coordinator-model-fields'
+import { useCoordinatorSettings } from './coordinator-voice/use-coordinator-settings'
 import { LlmModelFields } from './llm-model-fields'
 import type { EnvConfigResponse } from '@/types'
 
 type Api = <T>(path: string, init?: RequestInit) => Promise<T>
 
-const STEPS = ['Workspace', 'Web access', 'Vault', 'System LLM', 'Cursor', 'MemPalace and Steel', 'Finish']
+const STEPS = [
+  'Workspace',
+  'Web access',
+  'Vault',
+  'System LLM',
+  'Coordinator',
+  'Cursor',
+  'MemPalace and Steel',
+  'Finish',
+] as const
+
+type StepName = (typeof STEPS)[number]
 
 export function SetupWizardDialog({
   api,
@@ -29,6 +44,9 @@ export function SetupWizardDialog({
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [systemModels, setSystemModels] = useState<string[]>([])
+  const stepName: StepName = STEPS[step]
+  // Loads only while the Coordinator step is on screen, so earlier steps make no extra request.
+  const coordinator = useCoordinatorSettings(api, open && stepName === 'Coordinator')
 
   useEffect(() => {
     if (!open) return
@@ -102,29 +120,61 @@ export function SetupWizardDialog({
     }
   }
 
+  /** Off stays off. On needs a key and a model, then it is saved and live with no restart. */
+  async function finishCoordinatorStep(): Promise<boolean> {
+    const draft = coordinator.draft
+    const server = coordinator.server
+    if (!draft || !server) {
+      setError('Coordinator settings did not load. Go back and return to this step.')
+      return false
+    }
+    setError('')
+    if (!draft.enabled) {
+      if (!server.settings.enabled) return true
+      try {
+        await saveCoordinatorSettings({ enabled: false })
+        return true
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+        return false
+      }
+    }
+    if (coordinator.blocker) {
+      setError(coordinator.blocker)
+      return false
+    }
+    return coordinator.save()
+  }
+
   async function next() {
-    const keysByStep = [
-      ['WORKSPACE_DIR', 'TIMEZONE', 'AGENT_DISPLAY_NAME'],
-      ['WEB_HOST', 'WEB_PORT', 'WEB_AUTH_TOKEN'],
-      ['VAULT_ORIGIN_VAULT_PATH', 'VAULT_VECTOR_DB_PATH', 'VAULT_VECTOR_DB_COLLECTION', 'VAULT_PRINCIPLES_PATH', 'VAULT_EMBEDDING_SERVER_URL', 'VAULT_ORIGIN_VAULT_REPO'],
-      ['SYSTEM_LLM_PROVIDER', 'SYSTEM_LLM_MODEL', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY'],
-      ['CURSOR_API_KEY'],
-      ['TAVILY_API_KEY', 'SEARXNG_URL'],
-      [],
-    ]
-    if (step === 3 && !(drafts.SYSTEM_LLM_PROVIDER ?? '').trim()) {
+    const keysByStep: Record<StepName, string[]> = {
+      Workspace: ['WORKSPACE_DIR', 'TIMEZONE', 'AGENT_DISPLAY_NAME'],
+      'Web access': ['WEB_HOST', 'WEB_PORT', 'WEB_AUTH_TOKEN'],
+      Vault: ['VAULT_ORIGIN_VAULT_PATH', 'VAULT_VECTOR_DB_PATH', 'VAULT_VECTOR_DB_COLLECTION', 'VAULT_PRINCIPLES_PATH', 'VAULT_EMBEDDING_SERVER_URL', 'VAULT_ORIGIN_VAULT_REPO'],
+      'System LLM': ['SYSTEM_LLM_PROVIDER', 'SYSTEM_LLM_MODEL', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY'],
+      // The Coordinator saves through /api/connections and /api/coordinator/voice/settings.
+      Coordinator: [],
+      Cursor: ['CURSOR_API_KEY'],
+      'MemPalace and Steel': ['TAVILY_API_KEY', 'SEARXNG_URL'],
+      Finish: [],
+    }
+    if (stepName === 'System LLM' && !(drafts.SYSTEM_LLM_PROVIDER ?? '').trim()) {
       setError('Pick a provider from the list.')
       return
     }
-    if (step === 3 && !systemModels.includes((drafts.SYSTEM_LLM_MODEL ?? '').trim())) {
+    if (stepName === 'System LLM' && !systemModels.includes((drafts.SYSTEM_LLM_MODEL ?? '').trim())) {
       setError('Pick a model from the list.')
       return
     }
-    if (keysByStep[step].length > 0) {
-      const ok = await save(keysByStep[step])
+    if (keysByStep[stepName].length > 0) {
+      const ok = await save(keysByStep[stepName])
       if (!ok) return
     }
-    if (step === 5 && (!data?.probes.mempalace_installed || !data?.probes.steel_installed)) {
+    if (stepName === 'Coordinator') {
+      const ok = await finishCoordinatorStep()
+      if (!ok) return
+    }
+    if (stepName === 'MemPalace and Steel' && (!data?.probes.mempalace_installed || !data?.probes.steel_installed)) {
       setError('MemPalace and Steel Browser are required. Install them before continuing.')
       return
     }
@@ -212,7 +262,26 @@ export function SetupWizardDialog({
             <Field label="DeepSeek key" secret value={drafts.DEEPSEEK_API_KEY ?? ''} onChange={(value) => setField('DEEPSEEK_API_KEY', value)} />
           </div>
         ) : null}
-        {step === 4 ? (
+        {stepName === 'Coordinator' ? (
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              Optional. The Coordinator is a fast voice and text assistant that knows every persona. Ask it a question, or give it a task and it sends the task to the right persona, then briefs you when the persona finishes. It stays off unless you turn it on.
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium">Enable Meido Coordinator</span>
+              <Switch
+                aria-label="Enable Meido Coordinator"
+                checked={coordinator.draft?.enabled ?? false}
+                disabled={coordinator.loading || coordinator.busy || coordinator.draft == null}
+                onCheckedChange={(checked) => coordinator.update({ enabled: checked })}
+              />
+            </div>
+            {coordinator.loading ? <p className="text-xs text-muted-foreground">Loading Coordinator settings…</p> : null}
+            {coordinator.draft?.enabled ? <CoordinatorModelFields api={api} controller={coordinator} /> : null}
+            {coordinator.error ? <p role="alert" className="text-xs text-destructive">{coordinator.error}</p> : null}
+          </div>
+        ) : null}
+        {stepName === 'Cursor' ? (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
               Cursor engine needs Node.js. node {data?.probes.node_available ? 'is installed' : 'is missing'}. npm {data?.probes.npm_available ? 'is installed' : 'is missing'}.
@@ -221,7 +290,7 @@ export function SetupWizardDialog({
             <Field label="Cursor API key" secret value={drafts.CURSOR_API_KEY ?? ''} onChange={(value) => setField('CURSOR_API_KEY', value)} />
           </div>
         ) : null}
-        {step === 5 ? (
+        {stepName === 'MemPalace and Steel' ? (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
               MemPalace and Steel Browser are required. An install that is already present is left as it is.
@@ -250,18 +319,18 @@ export function SetupWizardDialog({
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void action('install_gateway')}>Install login service</Button>
           </div>
         ) : null}
-        {step === 6 ? (
+        {stepName === 'Finish' ? (
           <div className="space-y-2 text-sm">
-            <p>Workspace, vault, and system LLM values are in .env. Restart Meido when the banner says a restart is required.</p>
+            <p>Workspace, vault, and system LLM values are in .env. The Coordinator needs no restart. Restart Meido when the banner says a restart is required.</p>
             <Button type="button" size="sm" disabled={restartBusy} onClick={onRestart}>Restart Meido</Button>
           </div>
         ) : null}
         {message ? <p className="text-xs text-muted-foreground">{message}</p> : null}
-        {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
         <div className="flex justify-between gap-2">
           <Button type="button" variant="outline" disabled={step === 0 || busy} onClick={() => setStep((current) => current - 1)}>Back</Button>
           {step < STEPS.length - 1 ? (
-            <Button type="button" disabled={busy} onClick={() => void next()}>Continue</Button>
+            <Button type="button" disabled={busy || coordinator.busy} onClick={() => void next()}>{coordinator.busy ? 'Saving…' : 'Continue'}</Button>
           ) : (
             <Button type="button" onClick={() => onOpenChange(false)}>Finish</Button>
           )}

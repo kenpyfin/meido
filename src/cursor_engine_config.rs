@@ -666,6 +666,27 @@ mod tests {
     }
 
     #[test]
+    fn apply_persona_cursor_model_override_replaces_model_and_params() {
+        let base = CursorEngineSettings {
+            sdk_model: "composer-1".into(),
+            sdk_model_params: vec![CursorModelParam {
+                id: "thinking".into(),
+                value: "low".into(),
+            }],
+            ..Default::default()
+        };
+        let next = apply_persona_cursor_model_override(
+            base,
+            Some("composer-2.5"),
+            Some(r#"[{"id":"thinking","value":"high"}]"#),
+        );
+        assert_eq!(next.sdk_model, "composer-2.5");
+        assert_eq!(next.sdk_model_params.len(), 1);
+        assert_eq!(next.sdk_model_params[0].id, "thinking");
+        assert_eq!(next.sdk_model_params[0].value, "high");
+    }
+
+    #[test]
     fn cursor_stream_interrupt_notice_mentions_background_and_skips_resend() {
         let with_bg = cursor_stream_interrupt_notice(900, true, true);
         assert!(with_bg.contains("background work"));

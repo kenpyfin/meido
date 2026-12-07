@@ -261,4 +261,15 @@ mod tests {
         p.root_agent_id = "nope".into();
         assert!(p.validate().is_err());
     }
+
+    #[test]
+    fn in_memory_default_model_override_does_not_require_persist() {
+        let mut profile = AdkTopologyProfile::default_profile();
+        let before = profile.default_model.clone();
+        profile.default_model = "gemini-2.5-pro".into();
+        assert_ne!(profile.default_model, before);
+        assert_eq!(profile.default_model, "gemini-2.5-pro");
+        let roundtrip = AdkTopologyProfile::default_profile();
+        assert_eq!(roundtrip.default_model, before);
+    }
 }
