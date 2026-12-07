@@ -100,7 +100,7 @@ export type CoordinatorHostProps = {
 }
 
 /**
- * Mounted only while the Coordinator is on. It owns the call and the briefing queue, so both
+ * Mounted only while Headmaid is on. It owns the call and the briefing queue, so both
  * keep working when the tray is closed, and it always shows the floating mascot that opens the
  * tray. It makes no request until the operator acts, except
  * one briefing fetch when `/api/ops_poll` reports unread briefings. It opens no SSE stream.
@@ -216,7 +216,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     setVoiceState('idle')
   }, [levelStore])
 
-  // The microphone must never outlive the Coordinator.
+  // The microphone must never outlive Headmaid.
   useEffect(
     () => () => {
       const transport = transportRef.current
@@ -313,7 +313,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
       await applyChatActions(res.actions, toolDeps)
       if (res.reply) addLocal('assistant', res.reply, 'text')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The Coordinator could not answer.')
+      setError(err instanceof Error ? err.message : 'Headmaid could not answer.')
     } finally {
       setSending(false)
     }

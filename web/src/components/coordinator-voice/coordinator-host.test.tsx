@@ -192,7 +192,7 @@ describe('CoordinatorHost', () => {
     const p = props({ open: false, unreadBriefings: 2 })
     await render(p)
     const mascot = container.querySelector('button.mc-coord-mascot') as HTMLButtonElement
-    expect(mascot.getAttribute('aria-label')).toBe('Coordinator, 2 new briefings')
+    expect(mascot.getAttribute('aria-label')).toBe('Headmaid, 2 new briefings')
     await act(async () => mascot.click())
     expect(p.onToggle).toHaveBeenCalledTimes(1)
   })
@@ -215,7 +215,7 @@ describe('CoordinatorHost', () => {
     })
     const p = props()
     await render(p)
-    const input = container.querySelector('input[aria-label="Message the Coordinator"]') as HTMLInputElement
+    const input = container.querySelector('input[aria-label="Message Headmaid"]') as HTMLInputElement
     await act(async () => setInputValue(input, 'ask Nova to draft the note'))
     await act(async () => buttonByText(container, 'Send')?.click())
     await act(async () => {
@@ -242,7 +242,7 @@ describe('CoordinatorHost', () => {
     expect(buttonByText(container, 'Voice')).toBeDefined()
   })
 
-  it('stops the microphone when the Coordinator unmounts', async () => {
+  it('stops the microphone when Headmaid unmounts', async () => {
     await render(props())
     await act(async () => buttonByText(container, 'Voice')?.click())
     await act(async () => {

@@ -21,12 +21,12 @@ type Props = {
   onError: (message: string) => void
   /** Jump to another Settings page. */
   onOpenPage?: (page: 'connections' | 'system-llm') => void
-  /** Called after a save so the shell can show or hide the Coordinator mascot. */
+  /** Called after a save so the shell can show or hide Headmaid mascot. */
   onSaved?: () => void
 }
 
 const DEFAULT_VOICE = '__default_voice__'
-const PREVIEW_TEXT = 'Hello. This is how your Coordinator will read a briefing.'
+const PREVIEW_TEXT = 'Hello. This is how Headmaid will read a briefing.'
 
 type VoiceFamily = 'gemini' | 'openai' | 'none'
 
@@ -72,7 +72,7 @@ function VoiceSelect({ controller }: { controller: CoordinatorSettingsController
         disabled={busy}
         onValueChange={(value) => controller.update({ voice: value === DEFAULT_VOICE ? '' : value })}
       >
-        <SelectTrigger aria-label="Coordinator voice" className="w-full">
+        <SelectTrigger aria-label="Headmaid voice" className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -111,9 +111,9 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
   if (controller.loading && !draft) return <SettingsPanelSkeleton />
   if (!draft || !server) {
     return (
-      <LedgerSection title="Meido Coordinator" scope="live">
+      <LedgerSection title="Headmaid" scope="live">
         <p className="text-sm text-muted-foreground">
-          Coordinator settings did not load. Reload this page to try again.
+          Headmaid settings did not load. Reload this page to try again.
         </p>
         <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void controller.reload()}>
           Reload
@@ -150,30 +150,30 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
 
   return (
     <div className="grid gap-3">
-      <LedgerSection title="Meido Coordinator" scope="live">
+      <LedgerSection title="Headmaid" scope="live">
         <ServiceNote summary="A fast model that knows every persona. Speak or type, and it answers, sends work to the right persona, and briefs you when they finish.">
-          Off by default. While it is off, no Coordinator mascot, request, or microphone runs. Persona chat is never routed through it.
+          Off by default. While it is off, no Headmaid mascot, request, or microphone runs. Persona chat is never routed through it.
         </ServiceNote>
         {enabledOnServer ? (
           <div className="mc-ledger-rows">
             <LedgerStatusRow
-              label="Coordinator"
+              label="Headmaid"
               state={savedReady ? 'Ready' : 'Missing'}
               detail={server.ready_error ?? `${route.source} · ${route.voice}`}
             />
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">The Coordinator is off.</p>
+          <p className="text-xs text-muted-foreground">Headmaid is off.</p>
         )}
         <div className="mt-3 flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-sm font-medium">Enable Meido Coordinator</span>
+            <span className="text-sm font-medium">Enable Headmaid</span>
             <span className="text-xs text-muted-foreground">
-              Turn it on, choose a model below, then Save Coordinator. No restart needed.
+              Turn it on, choose a model below, then Save Headmaid. No restart needed.
             </span>
           </div>
           <Switch
-            aria-label="Enable Meido Coordinator"
+            aria-label="Enable Headmaid"
             checked={draft.enabled}
             disabled={busy}
             onCheckedChange={(checked) => controller.update({ enabled: checked })}
@@ -181,7 +181,7 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
         </div>
       </LedgerSection>
 
-      <LedgerSection title="Coordinator model, key & voice" scope="live">
+      <LedgerSection title="Headmaid model, key & voice" scope="live">
         <CoordinatorModelFields api={api} controller={controller} />
         <div className="mt-3">
           <VoiceSelect controller={controller} />
@@ -252,9 +252,9 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
             </Button>
             <span className="text-xs text-muted-foreground">
               {!enabledOnServer
-                ? 'Save with the Coordinator on to preview.'
+                ? 'Save with Headmaid on to preview.'
                 : controller.dirty
-                  ? 'Save Coordinator first. The preview uses the saved voice.'
+                  ? 'Save Headmaid first. The preview uses the saved voice.'
                   : `Using ${route.source} · ${route.voice}.`}
             </span>
           </div>
@@ -269,7 +269,7 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
       <LedgerSection title="Briefing summary & scope" scope="live">
         <div className="grid gap-3">
           <p className="text-xs text-muted-foreground">
-            The briefing is written by the System LLM job “Coordinator chat &amp; briefing”
+            The briefing is written by the System LLM job “Headmaid chat &amp; briefing”
             {server.system_llm.configured ? ` (${server.system_llm.label}).` : ', which is not set yet.'}{' '}
             {onOpenPage ? <LedgerJump onClick={() => onOpenPage('system-llm')}>Open System LLM</LedgerJump> : null}
           </p>
@@ -277,7 +277,7 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-sm font-medium">Brief long replies too</span>
               <span className="text-xs text-muted-foreground">
-                Also brief a persona run you started yourself when the reply is long. Tasks the Coordinator sends are always briefed.
+                Also brief a persona run you started yourself when the reply is long. Tasks Headmaid sends, and finished schedules, are always briefed.
               </span>
             </div>
             <Switch
@@ -307,7 +307,7 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
       ) : null}
       <div className="flex justify-end">
         <Button type="button" variant="default" disabled={!canSave} onClick={() => void save()}>
-          {busy ? 'Saving…' : 'Save Coordinator'}
+          {busy ? 'Saving…' : 'Save Headmaid'}
         </Button>
       </div>
     </div>

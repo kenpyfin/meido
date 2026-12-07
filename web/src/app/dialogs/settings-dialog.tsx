@@ -34,7 +34,7 @@ const PAGE_LABELS: Record<SettingsLedgerPage, string> = {
   overview: 'Overview',
   environment: 'Environment',
   'system-llm': 'System LLM',
-  coordinator: 'Coordinator',
+  coordinator: 'Headmaid',
   connections: 'Connections',
   integrations: 'Integrations',
   channels: 'Channels',

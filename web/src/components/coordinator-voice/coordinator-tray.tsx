@@ -216,7 +216,7 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
   return (
     <section
       role="region"
-      aria-label="Meido Coordinator"
+      aria-label="Headmaid"
       data-anchored={anchor ? 'true' : 'false'}
       style={placement}
       className={`fixed z-40 flex flex-col rounded-lg border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-bg-panel)] shadow-lg ${
@@ -230,11 +230,11 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
     >
       <header className="flex items-center justify-between gap-2 border-b border-[color:var(--mc-border-soft)] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <h2 className="mc-display-title text-lg leading-none">Coordinator</h2>
+          <h2 className="mc-display-title text-lg leading-none">Headmaid</h2>
           <button
             type="button"
             className="min-w-0 truncate rounded-full border border-[color:var(--mc-border-soft)] px-2 py-0.5 text-xs text-muted-foreground hover:bg-[color:var(--mc-surface-elevated)]"
-            title="Open Coordinator settings"
+            title="Open Headmaid settings"
             onClick={props.onOpenSettings}
           >
             {statusLabel || 'Settings'}
@@ -312,7 +312,7 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
           }}
         >
           <Input
-            aria-label="Message the Coordinator"
+            aria-label="Message Headmaid"
             autoComplete="off"
             value={input}
             placeholder="Ask or give a task"

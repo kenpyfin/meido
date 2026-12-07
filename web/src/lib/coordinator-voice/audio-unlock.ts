@@ -1,5 +1,5 @@
 /**
- * Browser audio plumbing for the Coordinator.
+ * Browser audio plumbing for Headmaid.
  * Nothing here runs on page load: the shared AudioContext and the microphone only start
  * inside a user click, as browser autoplay and privacy rules require.
  */
@@ -81,7 +81,7 @@ export function setupMediaSession(title: string, handlers: MediaSessionHandlers 
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return () => undefined
   const session = navigator.mediaSession
   try {
-    session.metadata = new MediaMetadata({ title, artist: 'Meido Coordinator' })
+    session.metadata = new MediaMetadata({ title, artist: 'Headmaid' })
     session.setActionHandler('pause', handlers.onPause ?? null)
     session.setActionHandler('play', handlers.onPlay ?? null)
   } catch {

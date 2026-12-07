@@ -322,7 +322,7 @@ export class StitchedVoiceTransport implements CoordinatorTransport {
         await this.speak(res.reply)
       }
     } catch (err) {
-      events.onError(err instanceof Error ? err.message : 'The Coordinator could not answer.')
+      events.onError(err instanceof Error ? err.message : 'Headmaid could not answer.')
     }
   }
 

@@ -192,11 +192,11 @@ describe('household ledger', () => {
     )
     expect(pages.indexOf('coordinator')).toBe(pages.indexOf('system-llm') + 1)
     const entry = container.querySelector('[data-page="coordinator"]') as HTMLButtonElement
-    expect(entry.textContent).toContain('Coordinator')
+    expect(entry.textContent).toContain('Headmaid')
     await act(async () => {
       entry.click()
     })
-    expect(container.querySelector('.mc-ledger-page-title')?.textContent).toBe('Coordinator')
+    expect(container.querySelector('.mc-ledger-page-title')?.textContent).toBe('Headmaid')
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })

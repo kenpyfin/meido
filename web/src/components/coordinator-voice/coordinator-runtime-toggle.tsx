@@ -7,7 +7,7 @@ import {
 import type { CoordinatorSettingsResponse } from '@/lib/coordinator-voice/types'
 import { LedgerJump } from '../ledger-chrome'
 
-/** Overview row. Applies live. Setup details (engine, key, model) are on Settings → Coordinator. */
+/** Overview row. Applies live. Setup details (engine, key, model) are on Settings → Headmaid. */
 export function CoordinatorRuntimeToggle({
   onError,
   onOpenCoordinator,
@@ -47,16 +47,16 @@ export function CoordinatorRuntimeToggle({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-[200px] flex-1 flex-col gap-1">
-        <span className="text-sm font-medium">Meido Coordinator</span>
+        <span className="text-sm font-medium">Headmaid</span>
         <span className="text-xs text-muted-foreground">
           Voice and text assistant that knows every persona, sends tasks to them, and briefs you when they finish.
           Applies immediately.{' '}
           {data?.ready_error && enabled ? `${data.ready_error} ` : null}
-          {onOpenCoordinator ? <LedgerJump onClick={onOpenCoordinator}>Open Coordinator settings</LedgerJump> : null}
+          {onOpenCoordinator ? <LedgerJump onClick={onOpenCoordinator}>Open Headmaid settings</LedgerJump> : null}
         </span>
       </div>
       <Switch
-        aria-label="Meido Coordinator"
+        aria-label="Headmaid"
         checked={enabled}
         disabled={busy || data == null}
         onCheckedChange={(checked) => void toggle(checked)}

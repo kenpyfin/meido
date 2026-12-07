@@ -56,7 +56,7 @@ export function mascotStatusWord(
 }
 
 export function mascotLabel(unreadCount: number, word: string | null): string {
-  const parts = ['Coordinator']
+  const parts = ['Headmaid']
   if (unreadCount > 0) parts.push(`${unreadCount} new ${unreadCount === 1 ? 'briefing' : 'briefings'}`)
   if (word) parts.push(word)
   return parts.join(', ')
@@ -85,7 +85,7 @@ function prefersReducedMotion(): boolean {
 type Live = { speaking: boolean; attentive: boolean; levelStore: LevelStore }
 
 /**
- * The Coordinator as a service maid who floats over the desk. She is one button: a tap opens
+ * Headmaid as a service maid who floats over the desk. She is one button: a tap opens
  * or closes the tray, a drag moves her. Her gaze, blink, and mouth are drawn on a layered SVG
  * (the same maid as the Meido site). Every state also has a word on her name plate.
  */
@@ -479,7 +479,7 @@ export function CoordinatorMascot(props: CoordinatorMascotProps) {
       data-open={open ? 'true' : 'false'}
       aria-pressed={open}
       aria-label={label}
-      title="Coordinator — tap to ask, drag to move, Alt + arrows to nudge"
+      title="Headmaid — tap to ask, drag to move, Alt + arrows to nudge"
       style={{ width: size.width, height: size.height }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -498,7 +498,7 @@ export function CoordinatorMascot(props: CoordinatorMascotProps) {
         </span>
       ) : null}
       <span className="mc-coord-mascot-plate" data-idle={word ? 'false' : 'true'} aria-hidden>
-        {word ?? 'Coordinator'}
+        {word ?? 'Headmaid'}
       </span>
     </button>
   )

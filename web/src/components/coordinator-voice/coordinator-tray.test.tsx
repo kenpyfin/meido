@@ -78,7 +78,7 @@ describe('CoordinatorTray', () => {
   it('is fixed outside the thread layout and names its first action', async () => {
     await render(makeProps())
     const region = container.querySelector('[role="region"]') as HTMLElement
-    expect(region.getAttribute('aria-label')).toBe('Meido Coordinator')
+    expect(region.getAttribute('aria-label')).toBe('Headmaid')
     for (const cls of ['fixed', 'top-14', 'right-3', 'z-40', 'w-[min(440px,calc(100vw-1.5rem))]']) {
       expect(region.className).toContain(cls)
     }
@@ -109,7 +109,7 @@ describe('CoordinatorTray', () => {
   it('sends typed text on submit and reports input changes', async () => {
     const props = makeProps({ input: 'status of Nova?' })
     await render(props)
-    const input = container.querySelector('input[aria-label="Message the Coordinator"]') as HTMLInputElement
+    const input = container.querySelector('input[aria-label="Message Headmaid"]') as HTMLInputElement
     await act(async () => setInputValue(input, 'hello'))
     expect(props.onInputChange).toHaveBeenCalledWith('hello')
     const form = container.querySelector('form') as HTMLFormElement

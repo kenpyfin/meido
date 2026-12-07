@@ -83,7 +83,7 @@ import {
 } from '../types'
 import type { PersonaLedgerPage, SettingsLedgerPage } from './dialogs/types'
 
-// Loaded only after the operator turns the Coordinator on. Off means none of it runs.
+// Loaded only after the operator turns Headmaid on. Off means none of it runs.
 const CoordinatorHost = lazy(() =>
   import('../components/coordinator-voice/coordinator-host').then((m) => ({ default: m.CoordinatorHost })),
 )

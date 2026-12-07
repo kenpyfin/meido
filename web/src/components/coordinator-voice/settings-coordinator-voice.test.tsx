@@ -96,31 +96,31 @@ afterEach(async () => {
 describe('SettingsCoordinatorVoicePanel', () => {
   it('starts off, states it in words, and disables the only commit', async () => {
     await mount()
-    expect(container.textContent).toContain('The Coordinator is off.')
+    expect(container.textContent).toContain('Headmaid is off.')
     const filled = Array.from(container.querySelectorAll('button[data-variant="default"]'))
-    expect(filled.map((b) => b.textContent)).toEqual(['Save Coordinator'])
-    expect((buttonByText(container, 'Save Coordinator') as HTMLButtonElement).disabled).toBe(true)
+    expect(filled.map((b) => b.textContent)).toEqual(['Save Headmaid'])
+    expect((buttonByText(container, 'Save Headmaid') as HTMLButtonElement).disabled).toBe(true)
     expect(apiMocks.saveCoordinatorSettings).not.toHaveBeenCalled()
   })
 
   it('masks the key, explains a missing key, and keeps Save blocked until it is pasted', async () => {
     await mount()
-    await act(async () => field('Enable Meido Coordinator').click())
+    await act(async () => field('Enable Headmaid').click())
     const key = container.querySelector('input[type="password"]') as HTMLInputElement
     expect(key.placeholder).toBe('Leave blank to keep the saved value')
     expect(container.textContent).toContain('Missing')
     expect(container.textContent).toContain('Paste a Google (Gemini) API key')
-    expect((buttonByText(container, 'Save Coordinator') as HTMLButtonElement).disabled).toBe(true)
+    expect((buttonByText(container, 'Save Headmaid') as HTMLButtonElement).disabled).toBe(true)
     await act(async () => setInputValue(key, 'pasted-key'))
-    expect((buttonByText(container, 'Save Coordinator') as HTMLButtonElement).disabled).toBe(false)
+    expect((buttonByText(container, 'Save Headmaid') as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('saves the key to Connections and the choices to Coordinator settings, never together', async () => {
+  it('saves the key to Connections and the choices to Headmaid settings, never together', async () => {
     await mount()
-    await act(async () => field('Enable Meido Coordinator').click())
+    await act(async () => field('Enable Headmaid').click())
     const key = container.querySelector('input[type="password"]') as HTMLInputElement
     await act(async () => setInputValue(key, 'AIza-not-a-real-key'))
-    await act(async () => buttonByText(container, 'Save Coordinator')?.click())
+    await act(async () => buttonByText(container, 'Save Headmaid')?.click())
     await act(async () => {
       await flush()
     })
@@ -152,7 +152,7 @@ describe('SettingsCoordinatorVoicePanel', () => {
     expect(container.textContent).toContain('(set)')
     expect(container.textContent).toContain('Ready')
     await act(async () => field('Brief long replies too').click())
-    await act(async () => buttonByText(container, 'Save Coordinator')?.click())
+    await act(async () => buttonByText(container, 'Save Headmaid')?.click())
     await act(async () => {
       await flush()
     })
@@ -165,24 +165,24 @@ describe('SettingsCoordinatorVoicePanel', () => {
     apiMocks.fetchCoordinatorSettings.mockResolvedValue(response({ google_key_set: true, ready_error: null }))
     apiMocks.saveCoordinatorSettings.mockRejectedValue(new Error('Pick a model first.'))
     await mount()
-    await act(async () => field('Enable Meido Coordinator').click())
-    await act(async () => buttonByText(container, 'Save Coordinator')?.click())
+    await act(async () => field('Enable Headmaid').click())
+    await act(async () => buttonByText(container, 'Save Headmaid')?.click())
     await act(async () => {
       await flush()
     })
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Pick a model first.')
-    expect((field('Enable Meido Coordinator') as HTMLInputElement).checked).toBe(true)
-    expect((buttonByText(container, 'Save Coordinator') as HTMLButtonElement).disabled).toBe(false)
+    expect((field('Enable Headmaid') as HTMLInputElement).checked).toBe(true)
+    expect((buttonByText(container, 'Save Headmaid') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('follows the System LLM on the standard engine and clears provider and model', async () => {
     apiMocks.fetchCoordinatorSettings.mockResolvedValue(response({ google_key_set: true, ready_error: null }))
     await mount()
-    await act(async () => chooseOption(field('Coordinator engine') as HTMLSelectElement, 'standard_llm'))
+    await act(async () => chooseOption(field('Headmaid engine') as HTMLSelectElement, 'standard_llm'))
     expect(container.textContent).toContain('Use the System LLM')
     expect((field('Use the System LLM') as HTMLInputElement).checked).toBe(true)
-    await act(async () => field('Enable Meido Coordinator').click())
-    await act(async () => buttonByText(container, 'Save Coordinator')?.click())
+    await act(async () => field('Enable Headmaid').click())
+    await act(async () => buttonByText(container, 'Save Headmaid')?.click())
     await act(async () => {
       await flush()
     })
@@ -201,8 +201,8 @@ describe('SettingsCoordinatorVoicePanel', () => {
     )
     await mount()
     expect((buttonByText(container, 'Preview voice') as HTMLButtonElement).disabled).toBe(false)
-    await act(async () => chooseOption(field('Coordinator voice') as HTMLSelectElement, 'Puck'))
+    await act(async () => chooseOption(field('Headmaid voice') as HTMLSelectElement, 'Puck'))
     expect((buttonByText(container, 'Preview voice') as HTMLButtonElement).disabled).toBe(true)
-    expect(container.textContent).toContain('Save Coordinator first')
+    expect(container.textContent).toContain('Save Headmaid first')
   })
 })

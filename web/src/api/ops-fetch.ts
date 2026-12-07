@@ -102,9 +102,9 @@ export async function fetchPersonasSnapshot(chatId: number): Promise<Persona[]> 
 export type OpsCollabCounts = {
   unreadRuns: number
   blockedItems: number
-  /** Briefings the Coordinator wrote that the operator has not played or dismissed. */
+  /** Briefings Headmaid wrote that the operator has not played or dismissed. */
   unreadBriefings: number
-  /** Master gate. False means no Coordinator UI renders and no Coordinator request is made. */
+  /** Master gate. False means no Headmaid UI renders and no Headmaid request is made. */
   coordinatorEnabled: boolean
 }
 

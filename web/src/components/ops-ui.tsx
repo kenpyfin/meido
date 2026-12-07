@@ -10,7 +10,7 @@ import {
 import { ChevronDown } from 'lucide-react'
 import React from 'react'
 import type { InstallationStatus, QueueLane } from '../types'
-import { IconCoordinator, IconInbox } from './icons'
+import { IconHeadmaid, IconInbox } from './icons'
 
 export type CockpitStatusChipProps = {
   queueLane: QueueLane | null
@@ -103,7 +103,7 @@ export type MobileOpsSheetProps = {
   onOpenQueue: () => void
   onOpenInbox: () => void
   inboxBadgeCount?: number
-  /** A row appears only when the Coordinator is on. */
+  /** A row appears only when Headmaid is on. */
   coordinatorEnabled?: boolean
   coordinatorBadgeCount?: number
   onOpenCoordinator?: () => void
@@ -203,7 +203,7 @@ export function MobileOpsSheet({
   inboxBadgeCount = 0,
   coordinatorEnabled = false,
   coordinatorBadgeCount = 0,
-  onOpenCoordinator,
+  onOpenHeadmaid,
   schedulesBadgeCount = 0,
   onOpenSchedules,
   onOpenPrinciples,
@@ -242,7 +242,7 @@ export function MobileOpsSheet({
           {coordinatorEnabled && onOpenCoordinator ? (
             <OpsRow
               icon={<IconCoordinator className="size-5 shrink-0" />}
-              label="Coordinator"
+              label="Headmaid"
               badge={coordinatorBadgeCount}
               onClick={pick(onOpenCoordinator)}
             />
