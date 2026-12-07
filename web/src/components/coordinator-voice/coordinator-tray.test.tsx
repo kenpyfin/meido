@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoordinatorBriefingItem } from '@/lib/coordinator-voice/types'
 import { buttonByText, setInputValue } from '@/test-utils/ui-mocks'
-import { CoordinatorTray, voiceStateWord, type CoordinatorTrayProps } from './coordinator-tray'
+import { CoordinatorTray, computeTrayPlacement, voiceStateWord, type CoordinatorTrayProps } from './coordinator-tray'
 import { barHeights, createLevelStore } from './live-waveform'
 
 vi.mock('@/components/ui/button', async () => (await import('@/test-utils/ui-mocks')).buttonModule)
@@ -79,11 +79,24 @@ describe('CoordinatorTray', () => {
     await render(makeProps())
     const region = container.querySelector('[role="region"]') as HTMLElement
     expect(region.getAttribute('aria-label')).toBe('Meido Coordinator')
-    for (const cls of ['fixed', 'top-14', 'right-3', 'z-30', 'w-[min(440px,calc(100vw-1.5rem))]']) {
+    for (const cls of ['fixed', 'top-14', 'right-3', 'z-40', 'w-[min(440px,calc(100vw-1.5rem))]']) {
       expect(region.className).toContain(cls)
     }
     expect(container.textContent).toContain('Ask about any persona')
     expect(container.textContent).toContain('Gemini Live · Kore')
+  })
+
+  it('follows the mascot when it has an anchor', async () => {
+    window.innerWidth = 1280
+    window.innerHeight = 800
+    await render(makeProps({ anchor: { left: 1100, top: 600, width: 84, height: 105 } }))
+    const region = container.querySelector('[role="region"]') as HTMLElement
+    expect(region.getAttribute('data-anchored')).toBe('true')
+    expect(region.className).not.toContain('top-14')
+    expect(region.style.width).toBe('420px')
+    // Right half: the tray opens to her left, and her feet line up with its bottom edge.
+    expect(region.style.left).toBe(`${1100 - 12 - 420}px`)
+    expect(region.style.bottom).toBe(`${800 - 705}px`)
   })
 
   it('keeps Send as the only filled button and disables it when empty', async () => {
@@ -208,5 +221,52 @@ describe('voice state words and waveform', () => {
     store.set(Number.NaN)
     expect(store.get()).toBe(0)
     expect(barHeights([0, 1])).toEqual([12, 100])
+  })
+})
+
+describe('computeTrayPlacement', () => {
+  const wide = { width: 1280, height: 800 }
+  const box = { width: 84, height: 105 }
+
+  it('opens to her left when she is in the right half, and to her right in the left half', () => {
+    const right = computeTrayPlacement({ left: 1100, top: 100, ...box }, wide)
+    expect(right.left).toBe(1100 - 12 - 420)
+    const left = computeTrayPlacement({ left: 40, top: 100, ...box }, wide)
+    expect(left.left).toBe(40 + 84 + 12)
+  })
+
+  it('aligns the top edge in the upper half and the bottom edge in the lower half', () => {
+    const upper = computeTrayPlacement({ left: 1100, top: 100, ...box }, wide)
+    expect(upper.top).toBe(100)
+    expect(upper.bottom).toBeUndefined()
+    const lower = computeTrayPlacement({ left: 1100, top: 600, ...box }, wide)
+    expect(lower.bottom).toBe(800 - 705)
+    expect(lower.top).toBeUndefined()
+  })
+
+  it('never slides under the 56px header and caps the height', () => {
+    const near = computeTrayPlacement({ left: 1100, top: 12, ...box }, wide)
+    expect(near.top).toBe(64)
+    expect(Number(near.maxHeight)).toBeLessThanOrEqual(576)
+    const tall = computeTrayPlacement({ left: 1100, top: 100, ...box }, { width: 1280, height: 2000 })
+    expect(tall.maxHeight).toBe(640)
+  })
+
+  it('docks below her when neither side has room', () => {
+    // A 420px tray fits on neither side of her in a 600px window.
+    const placed = computeTrayPlacement({ left: 400, top: 100, ...box }, { width: 600, height: 800 })
+    expect(placed.top).toBe(100 + 105 + 12)
+    expect(placed.left).toBe(600 - 12 - 420)
+  })
+
+  it('docks above or below, centered, on a narrow screen', () => {
+    const narrow = { width: 390, height: 800 }
+    const lower = computeTrayPlacement({ left: 300, top: 600, width: 72, height: 90 }, narrow)
+    expect(lower.width).toBe(366)
+    expect(lower.left).toBe(12)
+    expect(lower.bottom).toBe(800 - 600 + 12)
+    const upper = computeTrayPlacement({ left: 300, top: 80, width: 72, height: 90 }, narrow)
+    expect(upper.top).toBe(80 + 90 + 12)
+    expect(upper.bottom).toBeUndefined()
   })
 })

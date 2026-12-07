@@ -21,7 +21,7 @@ type Props = {
   onError: (message: string) => void
   /** Jump to another Settings page. */
   onOpenPage?: (page: 'connections' | 'system-llm') => void
-  /** Called after a save so the header can show or hide the Coordinator button. */
+  /** Called after a save so the shell can show or hide the Coordinator mascot. */
   onSaved?: () => void
 }
 
@@ -152,7 +152,7 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
     <div className="grid gap-3">
       <LedgerSection title="Meido Coordinator" scope="live">
         <ServiceNote summary="A fast model that knows every persona. Speak or type, and it answers, sends work to the right persona, and briefs you when they finish.">
-          Off by default. While it is off, no Coordinator button, request, or microphone runs. Persona chat is never routed through it.
+          Off by default. While it is off, no Coordinator mascot, request, or microphone runs. Persona chat is never routed through it.
         </ServiceNote>
         {enabledOnServer ? (
           <div className="mc-ledger-rows">

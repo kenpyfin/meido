@@ -780,7 +780,6 @@ export function App({
   const [settingsPage, setSettingsPage] = useState<SettingsLedgerPage>('overview')
   const [settingsReveal, setSettingsReveal] = useState(0)
   const [coordinatorOpen, setCoordinatorOpen] = useState(false)
-  const [coordinatorActive, setCoordinatorActive] = useState(false)
   const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
   const [personaError, setPersonaError] = useState('')
   const [personaPage, setPersonaPage] = useState<PersonaLedgerPage>('profile')
@@ -2147,7 +2146,6 @@ export function App({
   useEffect(() => {
     if (!coordinatorEnabled) {
       setCoordinatorOpen(false)
-      setCoordinatorActive(false)
     }
   }, [coordinatorEnabled])
 
@@ -2335,11 +2333,6 @@ export function App({
       onOpenSettings: handleOpenSettings,
       onOpenInbox: handleOpenInbox,
       inboxBadgeCount,
-      coordinatorEnabled,
-      coordinatorActive,
-      coordinatorOpen,
-      coordinatorBadgeCount: unreadBriefings,
-      onToggleCoordinator: handleToggleCoordinator,
       schedulesBadgeCount: unreadRuns,
       onOpenSchedules: handleOpenSchedules,
       onOpenPrinciples: handleOpenPrinciples,
@@ -2362,11 +2355,6 @@ export function App({
       handleOpenSettings,
       handleOpenInbox,
       inboxBadgeCount,
-      coordinatorEnabled,
-      coordinatorActive,
-      coordinatorOpen,
-      unreadBriefings,
-      handleToggleCoordinator,
       unreadRuns,
       handleOpenSchedules,
       handleOpenPrinciples,
@@ -3133,10 +3121,10 @@ export function App({
             personas={personas}
             unreadBriefings={unreadBriefings}
             onClose={handleCloseCoordinator}
+            onToggle={handleToggleCoordinator}
             onOpenSettings={handleOpenCoordinatorSettings}
             onSwitchPersona={handleCoordinatorSwitchPersona}
             onOpsChanged={handleCoordinatorOpsChanged}
-            onActiveChange={setCoordinatorActive}
           />
         </Suspense>
       ) : null}

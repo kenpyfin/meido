@@ -4458,3 +4458,154 @@ html.dark[data-ui-theme^="lit"] .mc-run-sheet-header [data-slot="dialog-descript
     scroll-behavior: auto !important;
   }
 }
+/* --- Coordinator mascot: a service maid who floats over the desk ------------------------ */
+
+.mc-coord-mascot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40; /* above the header (30), below dialogs (50) */
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 18px;
+}
+
+.mc-coord-mascot[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.mc-coord-mascot:focus-visible {
+  outline: 2px solid var(--mc-accent);
+  outline-offset: 3px;
+}
+
+.mc-coord-mascot-aura {
+  position: absolute;
+  inset: -14% -22%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--mc-accent-brass) 55%, transparent),
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.mc-coord-mascot[data-state='attentive'] .mc-coord-mascot-aura,
+.mc-coord-mascot[data-state='speaking'] .mc-coord-mascot-aura {
+  opacity: 0.75;
+}
+
+.mc-coord-mascot-stage {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.42));
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mc-coord-mascot:hover .mc-coord-mascot-stage {
+  transform: translateY(-2px);
+}
+
+.mc-coord-mascot[data-dragging='true'] .mc-coord-mascot-stage {
+  transform: scale(1.04);
+}
+
+.mc-coord-mascot-stage.mc-coord-mascot-stage--curtsy {
+  transform: translateY(5px) scale(0.985);
+}
+
+.mc-coord-mascot-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mc-coord-mascot-svg > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.mc-coord-mascot-svg g[id^='mc-coord-layer-'],
+.mc-coord-mascot-svg #mc-coord-eyes-blink-wrapper,
+.mc-coord-mascot-svg .mc-coord-iris-mover,
+.mc-coord-mascot-svg .mc-coord-catchlight-mover,
+.mc-coord-mascot-svg #mc-coord-eyebrows-group {
+  will-change: transform;
+}
+
+.mc-coord-mascot-badge {
+  position: absolute;
+  right: -4px;
+  top: -2px;
+}
+
+/* A name plate over her apron. It states the state in words; idle shows only on hover or focus. */
+.mc-coord-mascot-plate {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border: 1px solid var(--mc-border-soft);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mc-bg-panel) 92%, transparent);
+  color: var(--mc-text-primary);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.mc-coord-mascot-plate[data-idle='true'] {
+  opacity: 0;
+}
+
+.mc-coord-mascot:hover .mc-coord-mascot-plate[data-idle='true'],
+.mc-coord-mascot:focus-visible .mc-coord-mascot-plate[data-idle='true'] {
+  opacity: 1;
+}
+
+.mc-coord-mascot[data-state='attentive'] .mc-coord-mascot-plate,
+.mc-coord-mascot[data-state='speaking'] .mc-coord-mascot-plate {
+  border-color: color-mix(in srgb, var(--mc-accent-brass) 60%, var(--mc-border-soft));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mc-coord-mascot[data-state='attentive'] .mc-coord-mascot-aura,
+  .mc-coord-mascot[data-state='speaking'] .mc-coord-mascot-aura {
+    animation: mc-coord-aura 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes mc-coord-aura {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
+@media print {
+  .mc-coord-mascot {
+    display: none;
+  }
+}

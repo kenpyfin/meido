@@ -31,8 +31,10 @@ import type {
   TransportOptions,
 } from '@/lib/coordinator-voice/types'
 import type { Persona } from '../../types'
+import { CoordinatorMascot } from './coordinator-mascot'
 import { CoordinatorTray } from './coordinator-tray'
 import { createLevelStore } from './live-waveform'
+import type { MascotAnchor } from './mascot-position'
 
 const DELIVERY_STORAGE_KEY = 'meido.coordinator.delivery'
 const MAX_TRANSCRIPTS = 60
@@ -87,6 +89,8 @@ export type CoordinatorHostProps = {
   personas: Persona[]
   unreadBriefings: number
   onClose: () => void
+  /** The mascot was tapped. The shell opens or closes the tray. */
+  onToggle: () => void
   onOpenSettings: () => void
   onSwitchPersona: (personaId: number, sessionId?: string | null) => void
   /** Ask the shell to refresh `/api/ops_poll` after a dispatch or a briefing change. */
@@ -97,7 +101,8 @@ export type CoordinatorHostProps = {
 
 /**
  * Mounted only while the Coordinator is on. It owns the call and the briefing queue, so both
- * keep working when the tray is closed. It makes no request until the operator acts, except
+ * keep working when the tray is closed, and it always shows the floating mascot that opens the
+ * tray. It makes no request until the operator acts, except
  * one briefing fetch when `/api/ops_poll` reports unread briefings. It opens no SSE stream.
  */
 export const CoordinatorHost = React.memo(function CoordinatorHost({
@@ -106,11 +111,13 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
   personas,
   unreadBriefings,
   onClose,
+  onToggle,
   onOpenSettings,
   onSwitchPersona,
   onOpsChanged,
   onActiveChange,
 }: CoordinatorHostProps) {
+  const [anchor, setAnchor] = useState<MascotAnchor | null>(null)
   const [settings, setSettings] = useState<CoordinatorSettingsResponse | null>(null)
   const [transcripts, setTranscripts] = useState<CoordinatorTranscriptItem[]>([])
   const [briefings, setBriefings] = useState<CoordinatorBriefingItem[]>([])
@@ -475,34 +482,48 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     ? `${ENGINE_LABELS[settings.settings.engine] ?? settings.settings.engine} · ${settings.tts_route.voice}`
     : ''
 
-  if (!open) return null
   return (
-    <CoordinatorTray
-      voiceState={voiceState}
-      connected={connected}
-      muted={muted}
-      sending={sending}
-      transcripts={transcripts}
-      briefings={briefings}
-      playingBriefingId={playingId}
-      delivery={delivery}
-      statusLabel={statusLabel}
-      readyError={settings?.ready_error ?? null}
-      error={error}
-      input={input}
-      levelStore={levelStore}
-      onInputChange={setInput}
-      onSend={() => void sendText()}
-      onToggleVoice={toggleVoice}
-      onToggleMute={toggleMute}
-      onDeliveryChange={changeDelivery}
-      onPlayBriefing={(b) => void playBriefing(b)}
-      onPauseBriefing={pauseBriefing}
-      onOpenPersona={openPersona}
-      onDismissBriefing={(b) => void dismissBriefing(b)}
-      onMarkAllPlayed={() => void markAllPlayed()}
-      onOpenSettings={onOpenSettings}
-      onClose={onClose}
-    />
+    <>
+      <CoordinatorMascot
+        open={open}
+        voiceState={voiceState}
+        connected={connected}
+        briefingPlaying={playingId != null}
+        unreadCount={unreadBriefings}
+        levelStore={levelStore}
+        onToggle={onToggle}
+        onAnchorChange={setAnchor}
+      />
+      {open ? (
+        <CoordinatorTray
+          anchor={anchor}
+          voiceState={voiceState}
+          connected={connected}
+          muted={muted}
+          sending={sending}
+          transcripts={transcripts}
+          briefings={briefings}
+          playingBriefingId={playingId}
+          delivery={delivery}
+          statusLabel={statusLabel}
+          readyError={settings?.ready_error ?? null}
+          error={error}
+          input={input}
+          levelStore={levelStore}
+          onInputChange={setInput}
+          onSend={() => void sendText()}
+          onToggleVoice={toggleVoice}
+          onToggleMute={toggleMute}
+          onDeliveryChange={changeDelivery}
+          onPlayBriefing={(b) => void playBriefing(b)}
+          onPauseBriefing={pauseBriefing}
+          onOpenPersona={openPersona}
+          onDismissBriefing={(b) => void dismissBriefing(b)}
+          onMarkAllPlayed={() => void markAllPlayed()}
+          onOpenSettings={onOpenSettings}
+          onClose={onClose}
+        />
+      ) : null}
+    </>
   )
 })

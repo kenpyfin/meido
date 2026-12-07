@@ -91,6 +91,7 @@ function props(overrides: Partial<CoordinatorHostProps> = {}): CoordinatorHostPr
     personas,
     unreadBriefings: 0,
     onClose: vi.fn(),
+    onToggle: vi.fn(),
     onOpenSettings: vi.fn(),
     onSwitchPersona: vi.fn(),
     onOpsChanged: vi.fn(),
@@ -180,10 +181,30 @@ describe('transcript helpers', () => {
 })
 
 describe('CoordinatorHost', () => {
-  it('renders nothing while closed and starts no call', async () => {
+  it('shows only the mascot while closed and starts no call', async () => {
     await render(props({ open: false }))
     expect(container.querySelector('[role="region"]')).toBeNull()
+    expect(container.querySelector('button.mc-coord-mascot')).not.toBeNull()
     expect(mocks.transports).toHaveLength(0)
+  })
+
+  it('opens and closes through the mascot and shows the unread count on her', async () => {
+    const p = props({ open: false, unreadBriefings: 2 })
+    await render(p)
+    const mascot = container.querySelector('button.mc-coord-mascot') as HTMLButtonElement
+    expect(mascot.getAttribute('aria-label')).toBe('Coordinator, 2 new briefings')
+    await act(async () => mascot.click())
+    expect(p.onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('anchors the tray beside the mascot once it opens', async () => {
+    window.innerWidth = 1280
+    window.innerHeight = 800
+    await render(props({ open: true }))
+    const region = container.querySelector('[role="region"]') as HTMLElement
+    expect(region.getAttribute('data-anchored')).toBe('true')
+    // Default spot is bottom right, so the tray opens to her left.
+    expect(Number.parseFloat(region.style.left)).toBeLessThan(1180)
   })
 
   it('answers typed text without a call and applies the actions it returns', async () => {

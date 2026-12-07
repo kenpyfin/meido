@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type {
@@ -8,8 +8,68 @@ import type {
   DeliveryMode,
 } from '@/lib/coordinator-voice/types'
 import { LiveWaveform, type LevelStore } from './live-waveform'
+import type { MascotAnchor, MascotViewport } from './mascot-position'
+
+const TRAY_GAP = 12
+const TRAY_PAD = 12
+/** The sticky header is 56px tall. A tray never slides under it. */
+const TRAY_TOP_PAD = 64
+const TRAY_MAX_WIDTH = 420
+const TRAY_MAX_HEIGHT = 640
+const TRAY_MIN_HEIGHT = 160
+/** Below this width the tray cannot sit beside her, so it docks above or below. */
+const TRAY_NARROW = 520
+
+/**
+ * Where the tray goes for a given mascot box. Beside her when there is room (toward the screen
+ * center, so she stays visible), otherwise above or below. Anchoring uses `top` or `bottom` so
+ * a tray that is shorter than its limit stays next to her instead of floating away.
+ */
+export function computeTrayPlacement(anchor: MascotAnchor, viewport: MascotViewport): CSSProperties {
+  const width = Math.min(TRAY_MAX_WIDTH, viewport.width - TRAY_PAD * 2)
+  const heightCap = Math.min(TRAY_MAX_HEIGHT, Math.floor(viewport.height * 0.72))
+  const anchorBottom = anchor.top + anchor.height
+  const centerX = anchor.left + anchor.width / 2
+  const centerY = anchor.top + anchor.height / 2
+  const lower = centerY > viewport.height / 2
+
+  const leftEdge = anchor.left - TRAY_GAP - width
+  const rightEdge = anchor.left + anchor.width + TRAY_GAP
+  const fitsLeft = leftEdge >= TRAY_PAD
+  const fitsRight = rightEdge + width <= viewport.width - TRAY_PAD
+  const preferLeft = centerX > viewport.width / 2
+  let side: 'left' | 'right' | null = null
+  if (viewport.width >= TRAY_NARROW) {
+    if (preferLeft) side = fitsLeft ? 'left' : fitsRight ? 'right' : null
+    else side = fitsRight ? 'right' : fitsLeft ? 'left' : null
+  }
+
+  if (side) {
+    const left = side === 'left' ? leftEdge : rightEdge
+    if (lower) {
+      // Her feet and the tray's bottom edge line up. The tray grows upward.
+      const maxHeight = Math.max(TRAY_MIN_HEIGHT, Math.min(heightCap, anchorBottom - TRAY_TOP_PAD))
+      return { left, width, bottom: viewport.height - anchorBottom, maxHeight }
+    }
+    const top = Math.max(TRAY_TOP_PAD, anchor.top)
+    const maxHeight = Math.max(TRAY_MIN_HEIGHT, Math.min(heightCap, viewport.height - top - TRAY_PAD))
+    return { left, width, top, maxHeight }
+  }
+
+  // Narrow screen or no room at either side: centered, above her in the lower half, below in the upper.
+  const left = Math.max(TRAY_PAD, Math.min(viewport.width - TRAY_PAD - width, centerX - width / 2))
+  if (lower) {
+    const maxHeight = Math.max(TRAY_MIN_HEIGHT, Math.min(heightCap, anchor.top - TRAY_GAP - TRAY_TOP_PAD))
+    return { left, width, bottom: viewport.height - anchor.top + TRAY_GAP, maxHeight }
+  }
+  const top = anchorBottom + TRAY_GAP
+  const maxHeight = Math.max(TRAY_MIN_HEIGHT, Math.min(heightCap, viewport.height - top - TRAY_PAD))
+  return { left, width, top, maxHeight }
+}
 
 export type CoordinatorTrayProps = {
+  /** Where the mascot is parked. Without it the tray uses the old top-right corner. */
+  anchor?: MascotAnchor | null
   voiceState: CoordinatorVoiceState
   connected: boolean
   muted: boolean
@@ -148,12 +208,22 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
 
   const canSend = input.trim().length > 0 && !sending
   const empty = transcripts.length === 0 && briefings.length === 0
+  const anchor = props.anchor ?? null
+  const placement = anchor
+    ? computeTrayPlacement(anchor, { width: window.innerWidth, height: window.innerHeight })
+    : undefined
 
   return (
     <section
       role="region"
       aria-label="Meido Coordinator"
-      className="fixed right-3 top-14 z-30 flex max-h-[min(72vh,640px)] w-[min(440px,calc(100vw-1.5rem))] flex-col rounded-lg border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-bg-panel)] shadow-lg"
+      data-anchored={anchor ? 'true' : 'false'}
+      style={placement}
+      className={`fixed z-40 flex flex-col rounded-lg border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-bg-panel)] shadow-lg ${
+        anchor
+          ? ''
+          : 'right-3 top-14 max-h-[min(72vh,640px)] w-[min(440px,calc(100vw-1.5rem))]'
+      }`}
       onKeyDown={(event) => {
         if (event.key === 'Escape') props.onClose()
       }}
