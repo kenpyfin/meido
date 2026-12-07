@@ -43,6 +43,8 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/api/coordinator/digest", get(coordinator_digest))
         .route("/api/coordinator/proposals", get(list_proposals))
         .route("/api/coordinator/proposals/:id", post(decide_proposal))
+        // Voice and Text Coordinator routes live in their own module.
+        .merge(crate::web_coordinator::routes())
 }
 
 async fn chat(

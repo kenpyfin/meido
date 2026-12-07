@@ -3475,7 +3475,7 @@ fn translate_messages_to_oai(system: &str, messages: &[Message]) -> Vec<serde_js
 /// Gemini function declarations take one schema `type` string and do not accept
 /// JSON Schema keywords such as `additionalProperties`, `anyOf`, or `oneOf`.
 /// MCP tools (Robinhood) send nullable unions as `"type": ["null", "array"]`.
-fn sanitize_gemini_parameters(schema: &serde_json::Value) -> serde_json::Value {
+pub(crate) fn sanitize_gemini_parameters(schema: &serde_json::Value) -> serde_json::Value {
     let mut cleaned = sanitize_gemini_schema(schema);
     let Some(obj) = cleaned.as_object_mut() else {
         return json!({"type": "object", "properties": {}});
@@ -5043,7 +5043,8 @@ mod tests {
         };
         let err = handle
             .resolve_strategy_selection_with_override(None, Some(&ov))
-            .expect_err("needs model");
+            .err()
+            .expect("needs model");
         assert!(err.to_lowercase().contains("model") || err.to_lowercase().contains("provider"));
     }
 }

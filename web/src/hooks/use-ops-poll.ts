@@ -60,6 +60,8 @@ export function useOpsPoll({
   queueSampledAt: number
   unreadRuns: number
   blockedItems: number
+  unreadBriefings: number
+  coordinatorEnabled: boolean
   invalidateOps: (chatIdOverride?: number | null) => Promise<void>
   clearUnreadRuns: () => void
 } {
@@ -149,6 +151,8 @@ export function useOpsPoll({
     queueSampledAt: query.dataUpdatedAt,
     unreadRuns: query.data?.collab.unreadRuns ?? 0,
     blockedItems: query.data?.collab.blockedItems ?? 0,
+    unreadBriefings: query.data?.collab.unreadBriefings ?? 0,
+    coordinatorEnabled: query.data?.collab.coordinatorEnabled ?? false,
     invalidateOps,
     clearUnreadRuns,
   }

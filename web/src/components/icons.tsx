@@ -11,6 +11,7 @@ import {
   MessageSquareText,
   MoreVertical,
   Gauge,
+  AudioLines,
   PanelLeft,
   LayoutGrid,
   Inbox,
@@ -81,6 +82,18 @@ export function IconMoreVertical({ className }: { className?: string }) {
 export function IconCockpit({ className }: { className?: string }) {
   return (
     <Gauge
+      className={base(className, 'size-4 shrink-0')}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    />
+  )
+}
+
+export function IconCoordinator({ className }: { className?: string }) {
+  return (
+    <AudioLines
       className={base(className, 'size-4 shrink-0')}
       strokeWidth={2}
       strokeLinecap="round"

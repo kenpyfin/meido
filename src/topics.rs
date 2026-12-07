@@ -37,10 +37,11 @@ pub enum SystemLlmJob {
     Checks,
     Learn,
     UserMessageRewrite,
+    CoordinatorBriefing,
 }
 
 impl SystemLlmJob {
-    pub const ALL: [SystemLlmJob; 10] = [
+    pub const ALL: [SystemLlmJob; 11] = [
         Self::TopicSplit,
         Self::Bulletin,
         Self::GroupSpeaker,
@@ -51,6 +52,7 @@ impl SystemLlmJob {
         Self::Checks,
         Self::Learn,
         Self::UserMessageRewrite,
+        Self::CoordinatorBriefing,
     ];
 
     pub fn id(self) -> &'static str {
@@ -65,6 +67,7 @@ impl SystemLlmJob {
             Self::Checks => "checks",
             Self::Learn => "learn",
             Self::UserMessageRewrite => "user_message_rewrite",
+            Self::CoordinatorBriefing => "coordinator_briefing",
         }
     }
 
@@ -84,6 +87,7 @@ impl SystemLlmJob {
             Self::Checks => "Post-tool check and delivery check",
             Self::Learn => "Learn and optimize",
             Self::UserMessageRewrite => "User message rewrite",
+            Self::CoordinatorBriefing => "Coordinator chat & briefing",
         }
     }
 
@@ -107,6 +111,9 @@ impl SystemLlmJob {
             Self::UserMessageRewrite => {
                 "Rewrites the inbound user message using the context-depth window and memory. The rewritten text is stored and shown in the chat. A missing pair keeps the original."
             }
+            Self::CoordinatorBriefing => {
+                "Answers typed Coordinator turns, distills long persona reports for voice, and writes 2-4 sentence spoken completion briefings."
+            }
         }
     }
 
@@ -122,6 +129,7 @@ impl SystemLlmJob {
             Self::Checks => "SYSTEM_LLM_CHECKS_PROVIDER",
             Self::Learn => "SYSTEM_LLM_LEARN_PROVIDER",
             Self::UserMessageRewrite => "SYSTEM_LLM_USER_MESSAGE_REWRITE_PROVIDER",
+            Self::CoordinatorBriefing => "SYSTEM_LLM_COORDINATOR_BRIEFING_PROVIDER",
         }
     }
 
@@ -137,6 +145,7 @@ impl SystemLlmJob {
             Self::Checks => "SYSTEM_LLM_CHECKS_MODEL",
             Self::Learn => "SYSTEM_LLM_LEARN_MODEL",
             Self::UserMessageRewrite => "SYSTEM_LLM_USER_MESSAGE_REWRITE_MODEL",
+            Self::CoordinatorBriefing => "SYSTEM_LLM_COORDINATOR_BRIEFING_MODEL",
         }
     }
 }
@@ -1245,6 +1254,19 @@ async fn persona_has_active_work(state: &AppState, cid: i64, pid: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordinator_briefing_job_is_registered() {
+        assert_eq!(SystemLlmJob::ALL.len(), 11);
+        assert_eq!(
+            SystemLlmJob::from_id("coordinator_briefing"),
+            Some(SystemLlmJob::CoordinatorBriefing)
+        );
+        assert_eq!(
+            SystemLlmJob::CoordinatorBriefing.provider_key(),
+            "SYSTEM_LLM_COORDINATOR_BRIEFING_PROVIDER"
+        );
+    }
 
     fn msg(id: &str, ts: &str) -> SegmentMessage {
         SegmentMessage {

@@ -255,3 +255,72 @@ describe('AppHeader three-cluster desktop toolbar and Records menu', () => {
     expect(itemLabels).toEqual(['Schedules', 'Artifacts', 'Terminal'])
   })
 })
+
+describe('AppHeader Coordinator button', () => {
+  function withCoordinator(overrides: Partial<AppHeaderProps['toolbar']>): AppHeaderProps {
+    const base = makeProps()
+    return { ...base, toolbar: { ...base.toolbar, ...overrides } }
+  }
+
+  it('renders nothing when the Coordinator is off', async () => {
+    await act(async () => {
+      root.render(<AppHeader {...withCoordinator({ onToggleCoordinator: vi.fn() })} />)
+    })
+    const attention = container.querySelector('[data-cluster="attention"]')
+    expect(attention?.textContent).not.toContain('Coordinator')
+    expect(container.querySelector('button[aria-label^="Coordinator"]')).toBeNull()
+  })
+
+  it('sits after Cockpit and before Inbox with a badge and the shared icon style', async () => {
+    const onToggleCoordinator = vi.fn()
+    await act(async () => {
+      root.render(
+        <AppHeader
+          {...withCoordinator({
+            coordinatorEnabled: true,
+            coordinatorBadgeCount: 3,
+            onToggleCoordinator,
+          })}
+        />,
+      )
+    })
+    const buttons = Array.from(container.querySelectorAll('[data-cluster="attention"] button'))
+    const labels = buttons.map((b) => b.getAttribute('title') ?? b.getAttribute('aria-label') ?? '')
+    const cockpit = labels.findIndex((l) => l.startsWith('Cockpit'))
+    const coordinator = labels.findIndex((l) => l.startsWith('Coordinator'))
+    const inbox = labels.findIndex((l) => l.startsWith('Inbox'))
+    expect(cockpit).toBeGreaterThanOrEqual(0)
+    expect(coordinator).toBe(cockpit + 1)
+    expect(inbox).toBe(coordinator + 1)
+
+    const button = buttons[coordinator] as HTMLButtonElement
+    expect(button.getAttribute('aria-label')).toBe('Coordinator, 3 new briefings')
+    expect(button.textContent).toContain('3')
+    const icon = button.querySelector('svg')
+    expect(icon?.getAttribute('stroke-width')).toBe('2')
+    expect(icon?.getAttribute('stroke-linecap')).toBe('round')
+    // The Cockpit icon stays first in the header.
+    expect(container.querySelector('.mc-cockpit-launch svg')?.getAttribute('stroke-width')).toBe('2')
+
+    await act(async () => button.click())
+    expect(onToggleCoordinator).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the open and active states without extra text', async () => {
+    await act(async () => {
+      root.render(
+        <AppHeader
+          {...withCoordinator({
+            coordinatorEnabled: true,
+            coordinatorOpen: true,
+            coordinatorActive: true,
+            onToggleCoordinator: vi.fn(),
+          })}
+        />,
+      )
+    })
+    const button = container.querySelector('button[aria-label="Coordinator"]') as HTMLButtonElement
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(button.getAttribute('data-busy')).toBe('true')
+  })
+})

@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { SettingsPanelSkeleton } from './skeleton'
 import type { RuntimeConfigResponse } from '../types'
+import { CoordinatorRuntimeToggle } from './coordinator-voice/coordinator-runtime-toggle'
 
 type Props = {
   api: <T>(path: string, init?: RequestInit) => Promise<T>
   onError: (message: string) => void
+  onOpenCoordinator?: () => void
 }
 
 function sourceLabel(source?: 'env' | 'app_settings'): string {
   return source === 'app_settings' ? 'saved in app' : 'from .env default'
 }
 
-export function SettingsRuntimePanel({ api, onError }: Props) {
+export function SettingsRuntimePanel({ api, onError, onOpenCoordinator }: Props) {
   const [runtime, setRuntime] = useState<RuntimeConfigResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [savingKey, setSavingKey] = useState<string | null>(null)
@@ -119,6 +121,8 @@ export function SettingsRuntimePanel({ api, onError }: Props) {
           }
         />
       </div>
+
+      <CoordinatorRuntimeToggle onError={onError} onOpenCoordinator={onOpenCoordinator} />
     </div>
   )
 }

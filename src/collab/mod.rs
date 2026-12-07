@@ -5,6 +5,7 @@
 pub mod coordinator;
 pub mod groups;
 pub mod guest;
+pub mod voice_coordinator;
 
 use crate::claude::ToolDefinition;
 

@@ -465,6 +465,18 @@ pub fn spawn_background_job(
                     db.mark_background_job_done(&jid)
                 })
                 .await;
+                // True completion of a timeout-escalated turn. The interim "Background task
+                // started" ack never reaches the Coordinator. No-op while it is off.
+                crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                    state.clone(),
+                    chat_id,
+                    persona_id,
+                    session_id.clone(),
+                    Some(job_id.clone()),
+                    prompt.clone(),
+                    final_text.clone(),
+                    true,
+                );
                 let _ = hb_tx.send(HeartbeatSignal::Finished(
                     "background job completed".to_string(),
                 ));

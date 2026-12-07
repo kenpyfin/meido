@@ -83,6 +83,10 @@ import {
 } from '../types'
 import type { PersonaLedgerPage, SettingsLedgerPage } from './dialogs/types'
 
+// Loaded only after the operator turns the Coordinator on. Off means none of it runs.
+const CoordinatorHost = lazy(() =>
+  import('../components/coordinator-voice/coordinator-host').then((m) => ({ default: m.CoordinatorHost })),
+)
 const GroupsWorkspace = lazy(() =>
   import('./workspaces/groups-workspace').then((mod) => ({ default: mod.GroupsWorkspace })),
 )
@@ -775,6 +779,8 @@ export function App({
   const [settingsError, setSettingsError] = useState('')
   const [settingsPage, setSettingsPage] = useState<SettingsLedgerPage>('overview')
   const [settingsReveal, setSettingsReveal] = useState(0)
+  const [coordinatorOpen, setCoordinatorOpen] = useState(false)
+  const [coordinatorActive, setCoordinatorActive] = useState(false)
   const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
   const [personaError, setPersonaError] = useState('')
   const [personaPage, setPersonaPage] = useState<PersonaLedgerPage>('profile')
@@ -857,7 +863,7 @@ export function App({
     () => pendingRunsForActivePersona.some((r) => r.attached),
     [pendingRunsForActivePersona],
   )
-  const { queueLane, queueLanesAll, otherPersonasPending, backgroundActiveCount, backgroundJobs, queueSampledAt, unreadRuns, blockedItems, invalidateOps, clearUnreadRuns } =
+  const { queueLane, queueLanesAll, otherPersonasPending, backgroundActiveCount, backgroundJobs, queueSampledAt, unreadRuns, blockedItems, unreadBriefings, coordinatorEnabled, invalidateOps, clearUnreadRuns } =
     useOpsPoll({
       chatId,
       activePersonaId,
@@ -2108,6 +2114,43 @@ export function App({
     setSettingsDialogOpen(true)
   }, [])
 
+  const handleToggleCoordinator = useCallback(() => {
+    setCoordinatorOpen((open) => !open)
+  }, [])
+  const handleOpenCoordinator = useCallback(() => {
+    setCoordinatorOpen(true)
+  }, [])
+  const handleCloseCoordinator = useCallback(() => {
+    setCoordinatorOpen(false)
+  }, [])
+  const handleOpenCoordinatorSettings = useCallback(() => {
+    openSettingsPage('coordinator')
+  }, [openSettingsPage])
+  const handleCoordinatorSwitchPersona = useCallback(
+    (personaId: number, sessionId?: string | null) => {
+      const target = personas.find((p) => p.id === personaId)
+      if (target) void switchPersona(target.name, { sessionId: sessionId ?? null })
+    },
+    [personas, switchPersona],
+  )
+  const handleCoordinatorOpsChanged = useCallback(() => {
+    void invalidateOps()
+  }, [invalidateOps])
+
+  // Settings saved elsewhere (wizard, Settings page) change the master gate. Refresh at once.
+  useEffect(() => {
+    const onChanged = () => void invalidateOps()
+    window.addEventListener('meido:coordinator-settings-changed', onChanged)
+    return () => window.removeEventListener('meido:coordinator-settings-changed', onChanged)
+  }, [invalidateOps])
+
+  useEffect(() => {
+    if (!coordinatorEnabled) {
+      setCoordinatorOpen(false)
+      setCoordinatorActive(false)
+    }
+  }, [coordinatorEnabled])
+
   const handleOpenPersona = useCallback(() => {
     setSettingsDialogOpen(false)
     setPersonaError('')
@@ -2292,6 +2335,11 @@ export function App({
       onOpenSettings: handleOpenSettings,
       onOpenInbox: handleOpenInbox,
       inboxBadgeCount,
+      coordinatorEnabled,
+      coordinatorActive,
+      coordinatorOpen,
+      coordinatorBadgeCount: unreadBriefings,
+      onToggleCoordinator: handleToggleCoordinator,
       schedulesBadgeCount: unreadRuns,
       onOpenSchedules: handleOpenSchedules,
       onOpenPrinciples: handleOpenPrinciples,
@@ -2314,6 +2362,11 @@ export function App({
       handleOpenSettings,
       handleOpenInbox,
       inboxBadgeCount,
+      coordinatorEnabled,
+      coordinatorActive,
+      coordinatorOpen,
+      unreadBriefings,
+      handleToggleCoordinator,
       unreadRuns,
       handleOpenSchedules,
       handleOpenPrinciples,
@@ -3053,6 +3106,9 @@ export function App({
         onOpenQueue={() => setQueueDialogOpen(true)}
         onOpenInbox={() => setInboxDialogOpen(true)}
         inboxBadgeCount={inboxBadgeCount}
+        coordinatorEnabled={coordinatorEnabled}
+        coordinatorBadgeCount={unreadBriefings}
+        onOpenCoordinator={handleOpenCoordinator}
         schedulesBadgeCount={unreadRuns}
         onOpenSchedules={() => setSchedulesDialogOpen(true)}
         onOpenPrinciples={() => setAgentsMdOpen(true)}
@@ -3069,6 +3125,21 @@ export function App({
         onOpenSettings={handleOpenSettings}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {coordinatorEnabled ? (
+        <Suspense fallback={null}>
+          <CoordinatorHost
+            open={coordinatorOpen}
+            chatId={chatId}
+            personas={personas}
+            unreadBriefings={unreadBriefings}
+            onClose={handleCloseCoordinator}
+            onOpenSettings={handleOpenCoordinatorSettings}
+            onSwitchPersona={handleCoordinatorSwitchPersona}
+            onOpsChanged={handleCoordinatorOpsChanged}
+            onActiveChange={setCoordinatorActive}
+          />
+        </Suspense>
+      ) : null}
       </TooltipProvider>
     
   )

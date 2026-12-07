@@ -57,6 +57,7 @@ pub(crate) struct WebState {
     run_hub: RunHub,
     request_hub: RequestHub,
     terminal_hub: TerminalHub,
+    pub(crate) coordinator_hub: crate::collab::voice_coordinator::CoordinatorHub,
     limits: WebLimits,
     /// Cache for `ensure_web_binding_for_universal` to avoid repeated DB writes on every
     /// `/api/history` poll while this server process is alive.
@@ -395,6 +396,10 @@ struct SendRequest {
     /// Per-turn style/tone preset (`default`, `plan`, `rewrite`, `concise`, `thorough`).
     #[serde(default)]
     style: Option<String>,
+    /// Set by the Voice Coordinator when it dispatches this turn. Isolates the request quota
+    /// and marks the finished run for a spoken briefing.
+    #[serde(default)]
+    coordinator_dispatched: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1596,6 +1601,7 @@ async fn start_board_stage_inner(
         attachments: Vec::new(),
         model_override: None,
         style: None,
+        coordinator_dispatched: false,
     };
     enqueue_persona_turn(
         state,
@@ -1622,8 +1628,22 @@ async fn api_send_stream(
     }
 
     let chat_id = resolve_chat_id_for_web(body.chat_id, &state.app_state.config)?;
-    let key = format!("chat:{}", chat_id);
-    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
+    // Coordinator dispatches use their own quota so they never cost the operator a 429 in a
+    // normal persona chat. The browser sets the flag; it grants no extra privilege.
+    let coordinator_dispatched = body.coordinator_dispatched;
+    let key = if coordinator_dispatched {
+        format!("coord_dispatch:{chat_id}")
+    } else {
+        format!("chat:{chat_id}")
+    };
+    let effective_limits = if coordinator_dispatched {
+        let mut limits = state.limits.clone();
+        limits.max_inflight_per_session = limits.max_inflight_per_session.max(4);
+        limits
+    } else {
+        state.limits.clone()
+    };
+    if let Err((status, msg)) = state.request_hub.begin(&key, &effective_limits).await {
         info!(
             target: "web",
             endpoint = "/api/send_stream",
@@ -1664,7 +1684,10 @@ async fn api_send_stream(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         if let Err(msg) = checked {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
+            state
+                .request_hub
+                .end_with_limits(&key, &effective_limits)
+                .await;
             state.run_hub.remove_later(run_id, 0).await;
             let status = if msg.starts_with("Database error") {
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -1993,7 +2016,10 @@ async fn api_send_stream(
             limits.run_history_limit,
         )
         .await;
-    state.request_hub.end_with_limits(&key, &state.limits).await;
+    state
+        .request_hub
+        .end_with_limits(&key, &effective_limits)
+        .await;
     info!(
         target: "web",
         endpoint = "/api/send_stream",
@@ -3019,6 +3045,8 @@ async fn api_ops_poll(
         "collab": {
             "unread_runs": call_blocking(state.app_state.db.clone(), move |db| db.count_unread_runs(chat_id)).await.unwrap_or(0),
             "blocked_items": call_blocking(state.app_state.db.clone(), move |db| db.count_blocked_items(chat_id)).await.unwrap_or(0),
+            "unread_briefings": call_blocking(state.app_state.db.clone(), move |db| db.count_unread_coordinator_briefings(chat_id)).await.unwrap_or(0),
+            "coordinator_enabled": call_blocking(state.app_state.db.clone(), |db| Ok(crate::collab::voice_coordinator::is_enabled(db))).await.unwrap_or(false),
         },
     })))
 }
@@ -3548,6 +3576,7 @@ async fn send_and_store_response_with_events(
     // User message is already stored. Never leave the turn without a bot row:
     // Cursor/sidecar errors used to return 500 here, so the stream flashed Error
     // and history polling then showed only the user message.
+    let agent_ok = agent_result.is_ok();
     let mut response = match agent_result {
         Ok(agent_out) => ensure_visible_turn_text(&agent_out.response),
         Err(e) => {
@@ -3610,6 +3639,20 @@ async fn send_and_store_response_with_events(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         response = delivery.response_for_client;
+        // A finished foreground turn. Handoff acks are skipped above; the background job
+        // briefs on true completion. No-op while the Coordinator is off.
+        if agent_ok {
+            crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                state.app_state.clone(),
+                chat_id,
+                persona_id,
+                body.session_id.clone(),
+                run_key.map(str::to_string),
+                raw_text.clone(),
+                response.clone(),
+                body.coordinator_dispatched,
+            );
+        }
     }
 
     let mut out = json!({
@@ -11645,6 +11688,7 @@ pub async fn start_web_server(state: Arc<AppState>, listener: tokio::net::TcpLis
         run_hub: RunHub::default(),
         request_hub: RequestHub::default(),
         terminal_hub: TerminalHub::default(),
+        coordinator_hub: crate::collab::voice_coordinator::CoordinatorHub::new(&state),
         limits,
         web_binding_universal_done: Arc::new(Mutex::new(None)),
     };
@@ -12707,12 +12751,14 @@ mod tests {
         limits: WebLimits,
     ) -> WebState {
         let state = test_state(llm);
+        let coordinator_hub = crate::collab::voice_coordinator::CoordinatorHub::new(&state);
         WebState {
             app_state: state,
             auth_token: Arc::new(std::sync::Mutex::new(auth_token)),
             run_hub: RunHub::default(),
             request_hub: RequestHub::default(),
             terminal_hub: TerminalHub::default(),
+            coordinator_hub,
             limits,
             web_binding_universal_done: Arc::new(Mutex::new(None)),
         }

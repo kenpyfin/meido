@@ -21,6 +21,11 @@ const SettingsConnectionsPanel = React.lazy(() =>
 const SettingsTopicsModelPanel = React.lazy(() =>
   import('../../components/settings-topics-model').then((m) => ({ default: m.SettingsTopicsModelPanel })),
 )
+const SettingsCoordinatorVoicePanel = React.lazy(() =>
+  import('../../components/coordinator-voice/settings-coordinator-voice').then((m) => ({
+    default: m.SettingsCoordinatorVoicePanel,
+  })),
+)
 const SettingsEnvironmentPanel = React.lazy(() =>
   import('../../components/settings-environment').then((m) => ({ default: m.SettingsEnvironmentPanel })),
 )
@@ -29,6 +34,7 @@ const PAGE_LABELS: Record<SettingsLedgerPage, string> = {
   overview: 'Overview',
   environment: 'Environment',
   'system-llm': 'System LLM',
+  coordinator: 'Coordinator',
   connections: 'Connections',
   integrations: 'Integrations',
   channels: 'Channels',
@@ -176,12 +182,24 @@ export function SettingsDialog({ appearance, api, activePersonaId, personas, set
               <OverviewStatusSkeleton />
             )}
             <LedgerSection title="Runtime toggles" className="mt-3">
-              <SettingsRuntimePanel api={api} onError={setSettingsError} />
+              <SettingsRuntimePanel
+                api={api}
+                onError={setSettingsError}
+                onOpenCoordinator={() => settings.onPageChange('coordinator')}
+              />
             </LedgerSection>
             </>
           ) : null}
           {page === 'system-llm' ? (
             <SettingsTopicsModelPanel api={api} onError={setSettingsError} />
+          ) : null}
+          {page === 'coordinator' ? (
+            <SettingsCoordinatorVoicePanel
+              api={api}
+              onError={setSettingsError}
+              onOpenPage={(target) => settings.onPageChange(target)}
+              onSaved={() => void reloadInstallationStatus()}
+            />
           ) : null}
           {page === 'connections' ? (
             <SettingsConnectionsPanel api={api} onError={setSettingsError} />

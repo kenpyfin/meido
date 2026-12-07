@@ -9,6 +9,9 @@ vi.mock('../../components/settings-runtime', () => ({
 }))
 vi.mock('../../components/settings-integrations', () => ({ SettingsIntegrationsPanel: () => null }))
 vi.mock('../../components/settings-connections', () => ({ SettingsConnectionsPanel: () => <div>Connections body</div> }))
+vi.mock('../../components/coordinator-voice/settings-coordinator-voice', () => ({
+  SettingsCoordinatorVoicePanel: () => <div>Coordinator body</div>,
+}))
 vi.mock('../../components/settings-topics-model', () => ({ SettingsTopicsModelPanel: () => null }))
 vi.mock('../../components/settings-environment', () => ({ SettingsEnvironmentPanel: () => null }))
 vi.mock('@/components/ui/dialog', () => ({
@@ -178,5 +181,25 @@ describe('household ledger', () => {
       jump?.click()
     })
     expect(configurePersona).toHaveBeenCalledWith()
+  })
+
+  it('lists Coordinator right after System LLM and opens its page', async () => {
+    await act(async () => {
+      root.render(<Harness />)
+    })
+    const pages = Array.from(container.querySelectorAll('.mc-ledger-index-item')).map((el) =>
+      el.getAttribute('data-page'),
+    )
+    expect(pages.indexOf('coordinator')).toBe(pages.indexOf('system-llm') + 1)
+    const entry = container.querySelector('[data-page="coordinator"]') as HTMLButtonElement
+    expect(entry.textContent).toContain('Coordinator')
+    await act(async () => {
+      entry.click()
+    })
+    expect(container.querySelector('.mc-ledger-page-title')?.textContent).toBe('Coordinator')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.textContent).toContain('Coordinator body')
   })
 })

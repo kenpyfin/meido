@@ -3,7 +3,7 @@ import { ChevronDown, Menu } from 'lucide-react'
 import React from 'react'
 import { SessionPicker } from '../components/session-picker'
 import { SideChatsPicker } from '../components/side-chats-picker'
-import { IconCockpit, IconOps, IconRibbonBow, IconServiceBell, IconSidebar } from '../components/icons'
+import { IconCockpit, IconCoordinator, IconOps, IconRibbonBow, IconServiceBell, IconSidebar } from '../components/icons'
 import { RecordsMenu } from '../components/ops-ui'
 import type { ChatSession, InstallationStatus, QueueLane, SideChatSummary } from '../types'
 
@@ -43,6 +43,12 @@ export type AppHeaderToolbarProps = {
   onOpenSettings: () => void
   onOpenInbox: () => void
   inboxBadgeCount?: number
+  /** Shown only when the Coordinator is on. Off means no button and no Coordinator code runs. */
+  coordinatorEnabled?: boolean
+  coordinatorActive?: boolean
+  coordinatorOpen?: boolean
+  coordinatorBadgeCount?: number
+  onToggleCoordinator?: () => void
   schedulesBadgeCount?: number
   onOpenSchedules: () => void
   onOpenPrinciples: () => void
@@ -108,6 +114,11 @@ export const AppHeader = React.memo(function AppHeader({
     onOpenSettings,
     onOpenInbox,
     inboxBadgeCount = 0,
+    coordinatorEnabled = false,
+    coordinatorActive = false,
+    coordinatorOpen = false,
+    coordinatorBadgeCount = 0,
+    onToggleCoordinator,
     schedulesBadgeCount = 0,
     onOpenSchedules,
     onOpenPrinciples,
@@ -284,6 +295,30 @@ export const AppHeader = React.memo(function AppHeader({
                   {cockpitBusyCount > 0 ? (
                     <span className="mc-badge-counter" aria-hidden>
                       {cockpitBusyCount > 99 ? '99+' : cockpitBusyCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              {coordinatorEnabled && onToggleCoordinator ? (
+                <button
+                  type="button"
+                  className="mc-cockpit-launch cursor-pointer"
+                  data-active={coordinatorOpen || coordinatorActive ? 'true' : 'false'}
+                  data-busy={coordinatorActive ? 'true' : 'false'}
+                  aria-pressed={coordinatorOpen}
+                  aria-label={
+                    coordinatorBadgeCount > 0
+                      ? `Coordinator, ${coordinatorBadgeCount} new briefings`
+                      : 'Coordinator'
+                  }
+                  title="Coordinator — ask, dispatch, and hear briefings"
+                  onClick={onToggleCoordinator}
+                >
+                  <IconCoordinator className="size-4 shrink-0" />
+                  <span className="mc-cockpit-launch-label">Coordinator</span>
+                  {coordinatorBadgeCount > 0 ? (
+                    <span className="mc-badge-counter" aria-hidden>
+                      {coordinatorBadgeCount > 99 ? '99+' : coordinatorBadgeCount}
                     </span>
                   ) : null}
                 </button>

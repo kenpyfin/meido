@@ -217,9 +217,59 @@ pub fn migrate(conn: &Connection) -> Result<(), FinallyAValueBotError> {
             run_key TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_group_messages_session
-            ON group_messages(session_id, timestamp, id);",
+            ON group_messages(session_id, timestamp, id);
+
+        CREATE TABLE IF NOT EXISTS coordinator_briefings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL,
+            persona_id INTEGER NOT NULL,
+            persona_name TEXT NOT NULL,
+            session_id TEXT,
+            run_id TEXT,
+            task_prompt TEXT NOT NULL,
+            spoken_text TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'unread',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_coordinator_briefings_chat_status
+            ON coordinator_briefings(chat_id, status, id DESC);",
     )?;
     Ok(())
+}
+
+/// One spoken completion briefing the Voice Coordinator wrote for a finished persona run.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CoordinatorBriefingRow {
+    pub id: i64,
+    pub chat_id: i64,
+    pub persona_id: i64,
+    pub persona_name: String,
+    pub session_id: Option<String>,
+    pub run_id: Option<String>,
+    pub task_prompt: String,
+    pub spoken_text: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+const COORDINATOR_BRIEFING_COLS: &str =
+    "id, chat_id, persona_id, persona_name, session_id, run_id, task_prompt, spoken_text, status, created_at";
+
+fn map_coordinator_briefing(
+    row: &rusqlite::Row<'_>,
+) -> Result<CoordinatorBriefingRow, rusqlite::Error> {
+    Ok(CoordinatorBriefingRow {
+        id: row.get(0)?,
+        chat_id: row.get(1)?,
+        persona_id: row.get(2)?,
+        persona_name: row.get(3)?,
+        session_id: row.get(4)?,
+        run_id: row.get(5)?,
+        task_prompt: row.get(6)?,
+        spoken_text: row.get(7)?,
+        status: row.get(8)?,
+        created_at: row.get(9)?,
+    })
 }
 
 fn column_exists(
@@ -840,6 +890,120 @@ impl Database {
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_coordinator_briefing(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        persona_name: &str,
+        session_id: Option<&str>,
+        run_id: Option<&str>,
+        task_prompt: &str,
+        spoken_text: &str,
+    ) -> Result<i64, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO coordinator_briefings (
+                chat_id, persona_id, persona_name, session_id, run_id,
+                task_prompt, spoken_text, status, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'unread', ?8)",
+            params![
+                chat_id,
+                persona_id,
+                clip_chars(persona_name.trim(), 120),
+                session_id,
+                run_id,
+                clip_chars(task_prompt.trim(), 600),
+                clip_chars(spoken_text.trim(), 1_200),
+                now
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_coordinator_briefings(
+        &self,
+        chat_id: i64,
+        status: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CoordinatorBriefingRow>, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        let limit = limit.clamp(1, 100) as i64;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COORDINATOR_BRIEFING_COLS}
+             FROM coordinator_briefings
+             WHERE chat_id = ?1 AND (?2 IS NULL OR status = ?2)
+             ORDER BY id DESC
+             LIMIT ?3"
+        ))?;
+        let rows = stmt.query_map(params![chat_id, status, limit], map_coordinator_briefing)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_coordinator_briefing(
+        &self,
+        chat_id: i64,
+        id: i64,
+    ) -> Result<Option<CoordinatorBriefingRow>, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        match conn.query_row(
+            &format!(
+                "SELECT {COORDINATOR_BRIEFING_COLS}
+                 FROM coordinator_briefings WHERE chat_id = ?1 AND id = ?2"
+            ),
+            params![chat_id, id],
+            map_coordinator_briefing,
+        ) {
+            Ok(row) => Ok(Some(row)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn count_unread_coordinator_briefings(
+        &self,
+        chat_id: i64,
+    ) -> Result<i64, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM coordinator_briefings WHERE chat_id = ?1 AND status = 'unread'",
+            params![chat_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn update_coordinator_briefing_status(
+        &self,
+        chat_id: i64,
+        id: i64,
+        status: &str,
+    ) -> Result<bool, FinallyAValueBotError> {
+        if !matches!(status, "unread" | "played" | "dismissed") {
+            return Err(FinallyAValueBotError::ToolExecution(
+                "briefing status must be unread, played, or dismissed".into(),
+            ));
+        }
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE coordinator_briefings SET status = ?1 WHERE id = ?2 AND chat_id = ?3",
+            params![status, id, chat_id],
+        )?;
+        Ok(rows > 0)
+    }
+
+    pub fn mark_all_coordinator_briefings_read(
+        &self,
+        chat_id: i64,
+    ) -> Result<usize, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE coordinator_briefings SET status = 'played'
+             WHERE chat_id = ?1 AND status = 'unread'",
+            params![chat_id],
+        )?)
     }
 
     pub fn insert_proposal(
@@ -1675,5 +1839,46 @@ mod stage_notes_tests {
         let first = merge_stage_note(None, "build", "Filed the edge.").unwrap();
         let same = merge_stage_note(Some(&first), "build", "   ").unwrap();
         assert_eq!(first, same);
+    }
+}
+
+#[cfg(test)]
+mod coordinator_briefing_tests {
+    use crate::db::Database;
+
+    fn temp_db(tag: &str) -> (Database, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("meido_{tag}_{}", uuid::Uuid::new_v4()));
+        let db = Database::new(dir.to_str().unwrap()).unwrap();
+        (db, dir)
+    }
+
+    #[test]
+    fn briefing_crud_round_trip_is_chat_scoped() {
+        let (db, dir) = temp_db("coord_brief");
+        let a = db
+            .insert_coordinator_briefing(7, 1, "Ava", Some("s1"), Some("r1"), "Fix it", "Done.")
+            .unwrap();
+        let _b = db
+            .insert_coordinator_briefing(8, 2, "Bo", None, None, "Other", "Other done.")
+            .unwrap();
+        assert_eq!(db.count_unread_coordinator_briefings(7).unwrap(), 1);
+        let listed = db
+            .list_coordinator_briefings(7, Some("unread"), 10)
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].persona_name, "Ava");
+        assert!(db.get_coordinator_briefing(8, a).unwrap().is_none());
+        assert!(db
+            .update_coordinator_briefing_status(7, a, "played")
+            .unwrap());
+        assert!(!db
+            .update_coordinator_briefing_status(8, a, "dismissed")
+            .unwrap());
+        assert!(db
+            .update_coordinator_briefing_status(7, a, "bogus")
+            .is_err());
+        assert_eq!(db.count_unread_coordinator_briefings(7).unwrap(), 0);
+        assert_eq!(db.mark_all_coordinator_briefings_read(8).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
