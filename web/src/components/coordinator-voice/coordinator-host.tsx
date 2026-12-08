@@ -18,12 +18,16 @@ import { OpenAiWebRtcTransport } from '@/lib/coordinator-voice/openai-webrtc-tra
 import { PcmStreamPlayer, speakCoordinatorText, type SpeechHandle } from '@/lib/coordinator-voice/pcm-player'
 import { StitchedVoiceTransport } from '@/lib/coordinator-voice/stitched-voice-transport'
 import { applyChatActions } from '@/lib/coordinator-voice/tool-executor'
+import {
+  historyFromTranscripts,
+  loadStoredTranscripts,
+  saveStoredTranscripts,
+} from '@/lib/coordinator-voice/transcript-history'
 import type {
   CoordinatorBriefingItem,
   CoordinatorSettingsResponse,
   CoordinatorTranscriptItem,
   CoordinatorTransport,
-  CoordinatorTurn,
   CoordinatorVoiceState,
   DeliveryMode,
   DispatchedRunInfo,
@@ -36,9 +40,10 @@ import { CoordinatorTray } from './coordinator-tray'
 import { createLevelStore } from './live-waveform'
 import type { MascotAnchor } from './mascot-position'
 
+export { historyFromTranscripts } from '@/lib/coordinator-voice/transcript-history'
+
 const DELIVERY_STORAGE_KEY = 'meido.coordinator.delivery'
 const MAX_TRANSCRIPTS = 60
-const HISTORY_TURNS = 12
 
 const ENGINE_LABELS: Record<string, string> = {
   gemini_live: 'Gemini Live',
@@ -54,17 +59,6 @@ export function upsertTranscript(
   const index = items.findIndex((existing) => existing.id === item.id)
   const next = index >= 0 ? items.map((existing, i) => (i === index ? item : existing)) : [...items, item]
   return next.length > MAX_TRANSCRIPTS ? next.slice(next.length - MAX_TRANSCRIPTS) : next
-}
-
-/** The last finished turns, for engines that need the thread replayed. */
-export function historyFromTranscripts(items: CoordinatorTranscriptItem[]): CoordinatorTurn[] {
-  const turns: CoordinatorTurn[] = []
-  for (const item of items) {
-    if (!item.final || !item.text.trim()) continue
-    if (item.role === 'system') continue
-    turns.push({ role: item.role, text: item.text })
-  }
-  return turns.slice(-HISTORY_TURNS)
 }
 
 function readDelivery(): DeliveryMode {
@@ -119,7 +113,9 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
 }: CoordinatorHostProps) {
   const [anchor, setAnchor] = useState<MascotAnchor | null>(null)
   const [settings, setSettings] = useState<CoordinatorSettingsResponse | null>(null)
-  const [transcripts, setTranscripts] = useState<CoordinatorTranscriptItem[]>([])
+  const [transcripts, setTranscripts] = useState<CoordinatorTranscriptItem[]>(() =>
+    loadStoredTranscripts(chatId),
+  )
   const [briefings, setBriefings] = useState<CoordinatorBriefingItem[]>([])
   const [voiceState, setVoiceState] = useState<CoordinatorVoiceState>('idle')
   const [connected, setConnected] = useState(false)
@@ -133,7 +129,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
   const levelStore = useMemo(() => createLevelStore(), [])
   const transportRef = useRef<CoordinatorTransport | null>(null)
   const transportEchoesText = useRef(false)
-  const transcriptsRef = useRef<CoordinatorTranscriptItem[]>([])
+  const transcriptsRef = useRef<CoordinatorTranscriptItem[]>(transcripts)
   const chatIdRef = useRef(chatId)
   const personasRef = useRef(personas)
   const deliveryRef = useRef(delivery)
@@ -203,6 +199,17 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
   useEffect(() => {
     if (open) void refreshSettings()
   }, [open, refreshSettings])
+
+  // Keep the last few turns across remounts and chat switches.
+  useEffect(() => {
+    const restored = loadStoredTranscripts(chatId)
+    setTranscripts(restored)
+    transcriptsRef.current = restored
+  }, [chatId])
+
+  useEffect(() => {
+    saveStoredTranscripts(chatId, transcripts)
+  }, [chatId, transcripts])
 
   // --- call ------------------------------------------------------------------
 

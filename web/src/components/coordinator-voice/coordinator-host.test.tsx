@@ -115,6 +115,7 @@ async function render(p: CoordinatorHostProps) {
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.localStorage.clear()
+  window.sessionStorage.clear()
   mocks.transports.length = 0
   mocks.audioState.state = 'suspended'
   for (const fn of [
@@ -226,6 +227,28 @@ describe('CoordinatorHost', () => {
     expect(container.textContent).toContain('ask Nova to draft the note')
     expect(container.textContent).toContain('Sent it to Nova.')
     expect(mocks.transports).toHaveLength(0)
+  })
+
+  it('sends the previous Headmaid turns as history on the next message', async () => {
+    mocks.postCoordinatorChat
+      .mockResolvedValueOnce({ ok: true, reply: 'First reply.', actions: [] })
+      .mockResolvedValueOnce({ ok: true, reply: 'Second reply.', actions: [] })
+    await render(props())
+    const input = container.querySelector('input[aria-label="Message Headmaid"]') as HTMLInputElement
+    await act(async () => setInputValue(input, 'first ask'))
+    await act(async () => buttonByText(container, 'Send')?.click())
+    await act(async () => {
+      await flush()
+    })
+    await act(async () => setInputValue(input, 'follow up'))
+    await act(async () => buttonByText(container, 'Send')?.click())
+    await act(async () => {
+      await flush()
+    })
+    expect(mocks.postCoordinatorChat).toHaveBeenNthCalledWith(2, 1, 'follow up', [
+      { role: 'user', text: 'first ask' },
+      { role: 'assistant', text: 'First reply.' },
+    ])
   })
 
   it('starts the engine from settings on Voice and stops the microphone on End voice', async () => {
