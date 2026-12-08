@@ -352,12 +352,30 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     [],
   )
 
+  /** Keep announced briefings in the Headmaid thread so the next ask still knows them. */
+  const rememberAnnouncement = useCallback(
+    (briefing: CoordinatorBriefingItem) => {
+      const text = briefing.spoken_text.trim()
+      if (!text) return
+      pushTranscript({
+        id: `briefing:${briefing.id}`,
+        role: 'assistant',
+        text: `Briefing — ${briefing.persona_name}: ${text}`,
+        final: true,
+        at: Date.now(),
+        source: 'voice',
+      })
+    },
+    [pushTranscript],
+  )
+
   const playBriefing = useCallback(
     async (briefing: CoordinatorBriefingItem) => {
       setError('')
       const transport = transportRef.current
       if (transport) {
-        // A live call speaks it in its own voice and keeps the thread coherent.
+        // Live / stitched engines put the announcement into the call and the thread.
+        // Server-side recent briefings also cover typed follow-ups after the fact.
         transport.injectBriefingNotice(briefing.spoken_text)
         void markPlayed(briefing)
         return
@@ -375,14 +393,17 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         speechRef.current = handle
         setPlaying(briefing.id, briefing.persona_name)
         await handle.done
-        if (speechRef.current === handle) void markPlayed(briefing)
+        if (speechRef.current === handle) {
+          rememberAnnouncement(briefing)
+          void markPlayed(briefing)
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'The briefing could not be played. Read it instead.')
       } finally {
         if (playingIdRef.current === briefing.id) setPlaying(null)
       }
     },
-    [markPlayed, setPlaying],
+    [markPlayed, rememberAnnouncement, setPlaying],
   )
   const playBriefingRef = useRef(playBriefing)
   playBriefingRef.current = playBriefing
@@ -441,8 +462,8 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         for (const briefing of fresh) {
           const live = transportRef.current
           if (deliveryRef.current === 'auto_speak' && live) {
-            live.injectBriefingNotice(briefing.spoken_text)
-            void markPlayed(briefing)
+            // Mirror playBriefing's live path so announcements enter Headmaid history.
+            await playBriefingRef.current(briefing)
           } else if (deliveryRef.current === 'auto_speak' && audioRunning()) {
             await playBriefingRef.current(briefing)
           } else {

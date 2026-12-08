@@ -178,8 +178,12 @@ describe('CoordinatorTray', () => {
   it('switches briefing delivery and marks the selected mode', async () => {
     const props = makeProps({ delivery: 'chime_click' })
     await render(props)
-    expect(buttonByText(container, 'Chime + click')?.getAttribute('aria-pressed')).toBe('true')
-    expect(buttonByText(container, 'Auto-speak')?.getAttribute('aria-pressed')).toBe('false')
+    expect(container.textContent).toContain('When a briefing arrives')
+    expect(container.textContent).toContain('A chime plays. Press Play briefing on the card when you want to hear it.')
+    const group = container.querySelector('[role="radiogroup"]') as HTMLElement
+    expect(group.getAttribute('data-mode')).toBe('chime_click')
+    expect(buttonByText(container, 'Chime + click')?.getAttribute('aria-checked')).toBe('true')
+    expect(buttonByText(container, 'Auto-speak')?.getAttribute('aria-checked')).toBe('false')
     await act(async () => buttonByText(container, 'Auto-speak')?.click())
     expect(props.onDeliveryChange).toHaveBeenCalledWith('auto_speak')
   })

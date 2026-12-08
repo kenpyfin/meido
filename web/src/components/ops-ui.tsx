@@ -10,7 +10,7 @@ import {
 import { ChevronDown } from 'lucide-react'
 import React from 'react'
 import type { InstallationStatus, QueueLane } from '../types'
-import { IconHeadmaid, IconInbox } from './icons'
+import { IconCoordinator, IconInbox } from './icons'
 
 export type CockpitStatusChipProps = {
   queueLane: QueueLane | null
@@ -203,7 +203,7 @@ export function MobileOpsSheet({
   inboxBadgeCount = 0,
   coordinatorEnabled = false,
   coordinatorBadgeCount = 0,
-  onOpenHeadmaid,
+  onOpenCoordinator,
   schedulesBadgeCount = 0,
   onOpenSchedules,
   onOpenPrinciples,

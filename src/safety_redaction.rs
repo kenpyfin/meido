@@ -13,12 +13,39 @@ use crate::tools::path_guard::is_env_like_name;
 pub const REDACTED: &str = "[REDACTED_SECRET]";
 
 const DEFAULT_MIN_VALUE_LEN: usize = 8;
-const MAX_WALK_DEPTH: usize = 12;
+/// Shallow workspace scan only — deep trees (personas, models) live on fuseblk and block the web bind.
+const MAX_WORKSPACE_WALK_DEPTH: usize = 2;
+const MAX_SECRETS_WALK_DEPTH: usize = 6;
 const MAX_ENV_FILES: usize = 200;
 const MAX_NEEDLES: usize = 500;
 const MAX_ENV_FILE_BYTES: u64 = 256 * 1024;
 
-const SKIP_DIR_NAMES: &[&str] = &[".git", "node_modules", "target", "runtime"];
+const SKIP_DIR_NAMES: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "runtime",
+    // Virtualenvs / caches: walking these on fuseblk can hang startup before the web UI binds.
+    ".venv",
+    ".venv-vault",
+    "venv",
+    "__pycache__",
+    ".mypy_cache",
+    ".tox",
+    ".cache",
+    "site-packages",
+    "dist",
+    "build",
+    // Operator artifacts — secrets are not stored as deep `.env` trees here.
+    "personas",
+    "chroma_db",
+    "images",
+    "extracted_images",
+    "deployments",
+    "archive",
+    "mempalace",
+    "mempalace-venv",
+];
 
 /// Config / operational keys whose values are not credentials (exact match, uppercase).
 const NON_SECRET_ENV_KEYS: &[&str] = &[
@@ -187,7 +214,14 @@ impl EnvSecretRedactor {
 
         for root in &allowed_roots {
             if root.is_dir() {
-                walk_for_env_files(root, &allowed_roots, 0, &mut env_files, &mut files_scanned);
+                walk_for_env_files(
+                    root,
+                    &allowed_roots,
+                    0,
+                    MAX_WORKSPACE_WALK_DEPTH,
+                    &mut env_files,
+                    &mut files_scanned,
+                );
             }
         }
         // `runtime` is skipped by the workspace walk, so load the per-chat vault explicitly.
@@ -197,6 +231,7 @@ impl EnvSecretRedactor {
                 &secrets_dir,
                 &allowed_roots,
                 0,
+                MAX_SECRETS_WALK_DEPTH,
                 &mut env_files,
                 &mut files_scanned,
             );
@@ -439,10 +474,11 @@ fn walk_for_env_files(
     dir: &Path,
     allowed_roots: &[PathBuf],
     depth: usize,
+    max_depth: usize,
     out: &mut Vec<PathBuf>,
     files_scanned: &mut usize,
 ) {
-    if depth > MAX_WALK_DEPTH || *files_scanned >= MAX_ENV_FILES {
+    if depth > max_depth || *files_scanned >= MAX_ENV_FILES {
         return;
     }
     let read_dir = match std::fs::read_dir(dir) {
@@ -457,10 +493,20 @@ fn walk_for_env_files(
         let file_name = entry.file_name();
         let name = file_name.to_string_lossy();
         if path.is_dir() {
-            if SKIP_DIR_NAMES.iter().any(|s| name == *s) {
+            if SKIP_DIR_NAMES.iter().any(|s| name == *s)
+                || name.starts_with(".venv")
+                || name.ends_with(".dist-info")
+            {
                 continue;
             }
-            walk_for_env_files(&path, allowed_roots, depth + 1, out, files_scanned);
+            walk_for_env_files(
+                &path,
+                allowed_roots,
+                depth + 1,
+                max_depth,
+                out,
+                files_scanned,
+            );
         } else if path.is_file() {
             if !is_env_like_name(&name) || is_sample_or_example_env(&name) {
                 continue;

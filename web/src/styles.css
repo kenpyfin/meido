@@ -4604,6 +4604,101 @@ html.dark[data-ui-theme^="lit"] .mc-run-sheet-header [data-slot="dialog-descript
   }
 }
 
+/*
+ * Briefing delivery — iOS-style sliding segmented switch.
+ * One recessed track, one moving thumb. Not a pair of commit buttons.
+ */
+.mc-coord-delivery-block {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mc-coord-delivery-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: fit-content;
+  max-width: 100%;
+  height: 1.75rem;
+  padding: 0.125rem;
+  border: 1px solid var(--mc-border-soft);
+  border-radius: min(var(--radius-md), 12px);
+  background: var(--secondary);
+}
+
+.mc-coord-delivery-thumb {
+  position: absolute;
+  top: 0.125rem;
+  bottom: 0.125rem;
+  left: 0.125rem;
+  width: calc(50% - 0.125rem);
+  border-radius: calc(min(var(--radius-md), 12px) - 2px);
+  background: var(--mc-surface-elevated);
+  border: 1px solid color-mix(in srgb, var(--mc-border-soft) 80%, var(--mc-accent-brass) 20%);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 30%, transparent);
+  transform: translateX(0);
+  transition: transform 180ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mc-coord-delivery-switch[data-mode='chime_click'] .mc-coord-delivery-thumb {
+  transform: translateX(100%);
+}
+
+.mc-coord-delivery-option {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-radius: calc(min(var(--radius-md), 12px) - 2px);
+  background: transparent;
+  padding: 0 0.55rem;
+  color: var(--mc-text-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.mc-coord-delivery-option:hover {
+  color: var(--secondary-foreground);
+}
+
+.mc-coord-delivery-option:focus-visible {
+  outline: 2px solid var(--mc-accent-ribbon);
+  outline-offset: 2px;
+}
+
+.mc-coord-delivery-option[data-selected='true'] {
+  color: var(--secondary-foreground);
+}
+
+.mc-coord-delivery-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.mc-coord-delivery-option[data-selected='true'] .mc-coord-delivery-icon {
+  opacity: 1;
+  color: var(--mc-accent-brass);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-coord-delivery-thumb {
+    transition: none;
+  }
+}
+
 @media print {
   .mc-coord-mascot {
     display: none;
