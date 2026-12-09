@@ -595,6 +595,7 @@ pub(crate) async fn ingest_wecom_incoming(
     let chat_queue = app_state.chat_queue.clone();
     let chat_type = if is_group { "group" } else { "private" };
     let queue_label = text.chars().take(120).collect::<String>();
+    let task_prompt = text.clone();
     let queue_run_id = uuid::Uuid::new_v4().to_string();
     let on_hard_abort = Some(crate::queue_abort::make_deliver_hard_abort_hook(
         app_state.db.clone(),
@@ -686,7 +687,22 @@ pub(crate) async fn ingest_wecom_incoming(
                     )
                     .await;
                     match delivery {
-                        Ok(_) => {}
+                        Ok(_) => {
+                            if !crate::background_jobs::is_background_handoff_response(
+                                &response_text,
+                            ) {
+                                crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                                    app_state_run.clone(),
+                                    chat_id,
+                                    persona_id,
+                                    None,
+                                    None,
+                                    task_prompt,
+                                    response_text,
+                                    false,
+                                );
+                            }
+                        }
                         Err(e) => {
                             error!(
                                 target: "wecom",

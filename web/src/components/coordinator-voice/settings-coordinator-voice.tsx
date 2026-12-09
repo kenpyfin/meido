@@ -273,20 +273,10 @@ export function SettingsCoordinatorVoicePanel({ api, onError, onOpenPage, onSave
             {server.system_llm.configured ? ` (${server.system_llm.label}).` : ', which is not set yet.'}{' '}
             {onOpenPage ? <LedgerJump onClick={() => onOpenPage('system-llm')}>Open System LLM</LedgerJump> : null}
           </p>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">Brief long replies too</span>
-              <span className="text-xs text-muted-foreground">
-                Also brief a persona run you started yourself when the reply is long. Tasks Headmaid sends, and finished schedules, are always briefed.
-              </span>
-            </div>
-            <Switch
-              aria-label="Brief long replies too"
-              checked={draft.brief_all_long_runs}
-              disabled={busy}
-              onCheckedChange={(checked) => controller.update({ brief_all_long_runs: checked })}
-            />
-          </div>
+          <p className="text-xs text-muted-foreground">
+            When Headmaid is enabled, she announces scheduled tasks, finished work, and every new
+            persona reply. Use Dismiss all in the tray when cards pile up.
+          </p>
         </div>
       </LedgerSection>
 

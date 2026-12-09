@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   COORDINATOR_SETTINGS_EVENT,
+  dismissAllCoordinatorBriefings,
   fetchCoordinatorBriefings,
   fetchCoordinatorSettings,
   markAllCoordinatorBriefingsRead,
@@ -434,6 +435,19 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     callbacksRef.current.onOpsChanged()
   }, [])
 
+  const dismissAllBriefings = useCallback(async () => {
+    speechRef.current?.cancel()
+    speechRef.current = null
+    setPlaying(null)
+    setBriefings([])
+    try {
+      await dismissAllCoordinatorBriefings(chatIdRef.current)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The briefings could not be dismissed.')
+    }
+    callbacksRef.current.onOpsChanged()
+  }, [setPlaying])
+
   const openPersona = useCallback(
     (briefing: CoordinatorBriefingItem) => {
       onSwitchPersona(briefing.persona_id, briefing.session_id)
@@ -548,6 +562,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
           onOpenPersona={openPersona}
           onDismissBriefing={(b) => void dismissBriefing(b)}
           onMarkAllPlayed={() => void markAllPlayed()}
+          onDismissAllBriefings={() => void dismissAllBriefings()}
           onOpenSettings={onOpenSettings}
           onClose={onClose}
         />

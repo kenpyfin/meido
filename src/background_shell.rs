@@ -867,6 +867,23 @@ pub async fn finalize_shell_job(
             }
         })
         .await;
+        // Brief the shell result only when no agent follow-up will produce the final reply.
+        if !agent_followup_scheduled {
+            let task_prompt = format!(
+                "Background shell: {}",
+                job.label.as_deref().unwrap_or(job.prompt.as_str())
+            );
+            crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                state.clone(),
+                chat_id,
+                persona_id,
+                job.session_id.clone(),
+                Some(job_id.clone()),
+                task_prompt,
+                delivery_text.clone(),
+                true,
+            );
+        }
         if let Some(tx) = hb_tx.as_ref() {
             let sig = if success {
                 HeartbeatSignal::Finished("shell background job completed".to_string())

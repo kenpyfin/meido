@@ -64,6 +64,10 @@ pub(crate) fn routes() -> Router<WebState> {
             post(read_all_briefings),
         )
         .route(
+            "/api/coordinator/briefings/dismiss-all",
+            post(dismiss_all_briefings),
+        )
+        .route(
             "/api/coordinator/briefings/:id/status",
             post(set_briefing_status),
         )
@@ -549,6 +553,20 @@ async fn read_all_briefings(
     .await
     .map_err(internal)?;
     Ok(Json(json!({ "ok": true, "cleared": cleared })))
+}
+
+async fn dismiss_all_briefings(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Query(query): Query<AuthOnlyQuery>,
+) -> ApiResult {
+    let chat_id = chat(&headers, &state, query.chat_id).await?;
+    let dismissed = call_blocking(state.app_state.db.clone(), move |db| {
+        db.dismiss_all_coordinator_briefings(chat_id)
+    })
+    .await
+    .map_err(internal)?;
+    Ok(Json(json!({ "ok": true, "dismissed": dismissed })))
 }
 
 // ---------------------------------------------------------------------------

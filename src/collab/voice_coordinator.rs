@@ -61,8 +61,6 @@ pub const CHAT_TOOL_ROUNDS: usize = 6;
 const CHAT_REPLY_CHARS: usize = 2_000;
 const CHAT_HISTORY_TURNS: usize = 10;
 const CHAT_HISTORY_LINE_CHARS: usize = 1_500;
-/// A reply this long counts as a "long run" when `COORDINATOR_BRIEF_ALL_LONG_RUNS` is on.
-const LONG_RUN_MIN_CHARS: usize = 1_500;
 const BRIEFING_REPLY_READ_CHARS: usize = 6_000;
 const SEARCH_PERSONA_CAP: usize = 10;
 
@@ -1735,7 +1733,8 @@ impl CoordinatorHub {
 // ---------------------------------------------------------------------------
 
 /// Called after a persona run finishes. Returns at once; the work runs on a spawned task.
-/// `dispatched` is true for Coordinator dispatches and for timeout-escalated background jobs.
+/// When Headmaid is enabled, every non-empty persona reply is briefed (schedules, finished
+/// work, and ordinary turns). `dispatched` is kept for call-site compatibility.
 #[allow(clippy::too_many_arguments)]
 pub fn maybe_spawn_turn_briefing(
     state: Arc<AppState>,
@@ -1745,7 +1744,7 @@ pub fn maybe_spawn_turn_briefing(
     run_id: Option<String>,
     task_prompt: String,
     final_reply: String,
-    dispatched: bool,
+    _dispatched: bool,
 ) {
     tokio::spawn(async move {
         if let Err(err) = write_turn_briefing(
@@ -1756,7 +1755,6 @@ pub fn maybe_spawn_turn_briefing(
             run_id,
             &task_prompt,
             &final_reply,
-            dispatched,
         )
         .await
         {
@@ -1774,7 +1772,6 @@ async fn write_turn_briefing(
     run_id: Option<String>,
     task_prompt: &str,
     final_reply: &str,
-    dispatched: bool,
 ) -> Result<(), String> {
     let settings = {
         let db = state.db.clone();
@@ -1787,10 +1784,6 @@ async fn write_turn_briefing(
     }
     let reply = final_reply.trim();
     if reply.is_empty() {
-        return Ok(());
-    }
-    let long_run = reply.chars().count() >= LONG_RUN_MIN_CHARS;
-    if !dispatched && !(settings.brief_all_long_runs && long_run) {
         return Ok(());
     }
     let persona = persona_in_chat(state, chat_id, persona_id)

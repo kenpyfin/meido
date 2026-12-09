@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => {
     postCoordinatorChat: vi.fn(),
     setCoordinatorBriefingStatus: vi.fn(),
     markAllCoordinatorBriefingsRead: vi.fn(),
+    dismissAllCoordinatorBriefings: vi.fn(),
     applyChatActions: vi.fn(),
     playChime: vi.fn(),
     unlockAudio: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@/lib/coordinator-voice/coordinator-api', () => ({
   postCoordinatorChat: mocks.postCoordinatorChat,
   setCoordinatorBriefingStatus: mocks.setCoordinatorBriefingStatus,
   markAllCoordinatorBriefingsRead: mocks.markAllCoordinatorBriefingsRead,
+  dismissAllCoordinatorBriefings: mocks.dismissAllCoordinatorBriefings,
 }))
 vi.mock('@/lib/coordinator-voice/tool-executor', () => ({ applyChatActions: mocks.applyChatActions }))
 vi.mock('@/lib/coordinator-voice/audio-unlock', () => ({
@@ -124,6 +126,7 @@ beforeEach(() => {
     mocks.postCoordinatorChat,
     mocks.setCoordinatorBriefingStatus,
     mocks.markAllCoordinatorBriefingsRead,
+    mocks.dismissAllCoordinatorBriefings,
     mocks.applyChatActions,
     mocks.playChime,
     mocks.unlockAudio,
@@ -139,6 +142,7 @@ beforeEach(() => {
   mocks.fetchCoordinatorBriefings.mockResolvedValue({ briefings: [], unread: 0 })
   mocks.setCoordinatorBriefingStatus.mockResolvedValue(undefined)
   mocks.markAllCoordinatorBriefingsRead.mockResolvedValue(undefined)
+  mocks.dismissAllCoordinatorBriefings.mockResolvedValue(undefined)
   mocks.applyChatActions.mockResolvedValue([])
   mocks.unlockAudio.mockResolvedValue(undefined)
   mocks.speak.mockImplementation(() => ({ done: Promise.resolve(), cancel: vi.fn() }))
@@ -342,6 +346,25 @@ describe('CoordinatorHost', () => {
     })
     expect(mocks.setCoordinatorBriefingStatus).toHaveBeenCalledWith(1, 6, 'dismissed')
     expect(container.querySelector('[data-briefing-id="6"]')).toBeNull()
+  })
+
+  it('dismisses every briefing with Dismiss all', async () => {
+    mocks.fetchCoordinatorBriefings.mockResolvedValue({
+      briefings: [briefing(11), briefing(12)],
+      unread: 2,
+    })
+    const p = props({ unreadBriefings: 2 })
+    await render(p)
+    expect(container.querySelector('[data-briefing-id="11"]')).not.toBeNull()
+    expect(container.querySelector('[data-briefing-id="12"]')).not.toBeNull()
+    await act(async () => buttonByText(container, 'Dismiss all')?.click())
+    await act(async () => {
+      await flush()
+    })
+    expect(mocks.dismissAllCoordinatorBriefings).toHaveBeenCalledWith(1)
+    expect(container.querySelector('[data-briefing-id="11"]')).toBeNull()
+    expect(container.querySelector('[data-briefing-id="12"]')).toBeNull()
+    expect(p.onOpsChanged).toHaveBeenCalled()
   })
 
   it('remembers the delivery choice and unlocks audio on the Auto-speak click', async () => {

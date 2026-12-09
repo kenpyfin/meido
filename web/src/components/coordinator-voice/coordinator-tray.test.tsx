@@ -47,6 +47,7 @@ function makeProps(overrides: Partial<CoordinatorTrayProps> = {}): CoordinatorTr
     onOpenPersona: vi.fn(),
     onDismissBriefing: vi.fn(),
     onMarkAllPlayed: vi.fn(),
+    onDismissAllBriefings: vi.fn(),
     onOpenSettings: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
@@ -173,6 +174,21 @@ describe('CoordinatorTray', () => {
     await render(props)
     await act(async () => buttonByText(container, 'Mark all played')?.click())
     expect(props.onMarkAllPlayed).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Dismiss all when several briefings are stacked', async () => {
+    await render(makeProps({ briefings: [briefing] }))
+    expect(buttonByText(container, 'Dismiss all')).toBeUndefined()
+    const props = makeProps({
+      briefings: [
+        briefing,
+        { ...briefing, id: 8, status: 'played' },
+      ],
+    })
+    await render(props)
+    expect(buttonByText(container, 'Mark all played')).toBeUndefined()
+    await act(async () => buttonByText(container, 'Dismiss all')?.click())
+    expect(props.onDismissAllBriefings).toHaveBeenCalledTimes(1)
   })
 
   it('switches briefing delivery and marks the selected mode', async () => {

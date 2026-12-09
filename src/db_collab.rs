@@ -1006,6 +1006,18 @@ impl Database {
         )?)
     }
 
+    pub fn dismiss_all_coordinator_briefings(
+        &self,
+        chat_id: i64,
+    ) -> Result<usize, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE coordinator_briefings SET status = 'dismissed'
+             WHERE chat_id = ?1 AND status != 'dismissed'",
+            params![chat_id],
+        )?)
+    }
+
     pub fn insert_proposal(
         &self,
         chat_id: i64,
@@ -1879,6 +1891,43 @@ mod coordinator_briefing_tests {
             .is_err());
         assert_eq!(db.count_unread_coordinator_briefings(7).unwrap(), 0);
         assert_eq!(db.mark_all_coordinator_briefings_read(8).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dismiss_all_coordinator_briefings_clears_unread_and_played() {
+        let (db, dir) = temp_db("coord_brief_dismiss_all");
+        let unread = db
+            .insert_coordinator_briefing(9, 1, "Ava", None, None, "One", "First.")
+            .unwrap();
+        let played = db
+            .insert_coordinator_briefing(9, 2, "Bo", None, None, "Two", "Second.")
+            .unwrap();
+        let other = db
+            .insert_coordinator_briefing(10, 3, "Cy", None, None, "Other", "Other.")
+            .unwrap();
+        assert!(db
+            .update_coordinator_briefing_status(9, played, "played")
+            .unwrap());
+        assert_eq!(db.dismiss_all_coordinator_briefings(9).unwrap(), 2);
+        assert_eq!(db.count_unread_coordinator_briefings(9).unwrap(), 0);
+        let rows = db.list_coordinator_briefings(9, None, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.status == "dismissed"));
+        assert_eq!(
+            db.get_coordinator_briefing(9, unread)
+                .unwrap()
+                .unwrap()
+                .status,
+            "dismissed"
+        );
+        assert_eq!(
+            db.get_coordinator_briefing(10, other)
+                .unwrap()
+                .unwrap()
+                .status,
+            "unread"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

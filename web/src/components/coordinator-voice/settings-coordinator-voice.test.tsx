@@ -151,14 +151,14 @@ describe('SettingsCoordinatorVoicePanel', () => {
     await mount()
     expect(container.textContent).toContain('(set)')
     expect(container.textContent).toContain('Ready')
-    await act(async () => field('Brief long replies too').click())
+    expect(container.textContent).toContain('announces scheduled tasks, finished work, and every new persona reply')
+    expect(container.textContent).not.toContain('Brief long replies too')
     await act(async () => buttonByText(container, 'Save Headmaid')?.click())
     await act(async () => {
       await flush()
     })
     expect(api).not.toHaveBeenCalled()
-    expect(apiMocks.saveCoordinatorSettings).toHaveBeenCalledTimes(1)
-    expect(apiMocks.saveCoordinatorSettings.mock.calls[0][0]).toMatchObject({ brief_all_long_runs: true })
+    expect(apiMocks.saveCoordinatorSettings).not.toHaveBeenCalled()
   })
 
   it('keeps the draft and says why when the server refuses the write', async () => {

@@ -375,6 +375,7 @@ impl EventHandler for Handler {
         let http = ctx.http.clone();
         let queue_run_id = uuid::Uuid::new_v4().to_string();
         let queue_label = text.chars().take(120).collect::<String>();
+        let task_prompt = text.clone();
         let on_hard_abort = Some(crate::queue_abort::make_deliver_hard_abort_hook(
             app_state.db.clone(),
             app_state.telegram_bots.clone(),
@@ -453,7 +454,7 @@ impl EventHandler for Handler {
                                 discord_bot_instance_id,
                                 channel_id_for_send.get().to_string(),
                             );
-                            if let Err(e) = crate::channel::deliver_agent_final_to_contact(
+                            let delivered = crate::channel::deliver_agent_final_to_contact(
                                 app_state.db.clone(),
                                 app_state.telegram_bots.as_ref(),
                                 app_state.discord_http.as_ref(),
@@ -466,11 +467,24 @@ impl EventHandler for Handler {
                                 delivery_scope,
                                 None,
                             )
-                            .await
-                            {
+                            .await;
+                            if let Err(e) = delivered {
                                 tracing::warn!(target: "channel", error = %e, "deliver_agent_final_to_contact failed; sending to Discord only");
                                 send_discord_response_to_http(&http, channel_id_for_send, &to_send)
                                     .await;
+                            } else if !crate::background_jobs::is_background_handoff_response(
+                                &to_send,
+                            ) {
+                                crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                                    app_state.clone(),
+                                    canonical_chat_id,
+                                    persona_id,
+                                    None,
+                                    None,
+                                    task_prompt,
+                                    to_send,
+                                    false,
+                                );
                             }
                         }
                     }

@@ -120,4 +120,8 @@ export async function markAllCoordinatorBriefingsRead(chatId: number | null): Pr
   await api(withChat('/api/coordinator/briefings/read-all', chatId), { method: 'POST' })
 }
 
+export async function dismissAllCoordinatorBriefings(chatId: number | null): Promise<void> {
+  await api(withChat('/api/coordinator/briefings/dismiss-all', chatId), { method: 'POST' })
+}
+
 export { withChat as coordinatorUrl }

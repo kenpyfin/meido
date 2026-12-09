@@ -112,7 +112,7 @@ impl SystemLlmJob {
                 "Rewrites the inbound user message using the context-depth window and memory. The rewritten text is stored and shown in the chat. A missing pair keeps the original."
             }
             Self::CoordinatorBriefing => {
-                "Answers typed Headmaid turns, distills long persona reports for voice, and writes 2-4 sentence spoken completion briefings (including finished schedules)."
+                "Answers typed Headmaid turns and writes 2-4 sentence spoken completion briefings for every new persona reply when Headmaid is enabled (schedules, finished work, and ordinary turns)."
             }
         }
     }

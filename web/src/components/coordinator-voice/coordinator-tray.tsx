@@ -96,6 +96,7 @@ export type CoordinatorTrayProps = {
   onOpenPersona: (briefing: CoordinatorBriefingItem) => void
   onDismissBriefing: (briefing: CoordinatorBriefingItem) => void
   onMarkAllPlayed: () => void
+  onDismissAllBriefings: () => void
   onOpenSettings: () => void
   onClose: () => void
 }
@@ -265,11 +266,18 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
             onDismiss={() => props.onDismissBriefing(briefing)}
           />
         ))}
-        {unreadCount > 1 ? (
-          <div>
-            <Button type="button" size="xs" variant="ghost" onClick={props.onMarkAllPlayed}>
-              Mark all played
-            </Button>
+        {briefings.length > 1 || unreadCount > 1 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {unreadCount > 1 ? (
+              <Button type="button" size="xs" variant="ghost" onClick={props.onMarkAllPlayed}>
+                Mark all played
+              </Button>
+            ) : null}
+            {briefings.length > 1 ? (
+              <Button type="button" size="xs" variant="ghost" onClick={props.onDismissAllBriefings}>
+                Dismiss all
+              </Button>
+            ) : null}
           </div>
         ) : null}
         {transcripts.map((item) => (

@@ -903,6 +903,7 @@ pub(crate) async fn handle_message(
     let runtime_chat_type_owned = runtime_chat_type.to_string();
     let canonical_chat_id_spawn = canonical_chat_id;
     let queue_label = text.chars().take(120).collect::<String>();
+    let task_prompt = text.clone();
     let queue_run_id = uuid::Uuid::new_v4().to_string();
     let on_hard_abort = Some(crate::queue_abort::make_deliver_hard_abort_hook(
         state.db.clone(),
@@ -1074,7 +1075,7 @@ pub(crate) async fn handle_message(
                     telegram_bot_instance_id_spawn,
                     chat_id_spawn.0.to_string(),
                 );
-                if let Err(e) = crate::channel::deliver_agent_final_to_contact(
+                let delivered = crate::channel::deliver_agent_final_to_contact(
                     state_spawn.db.clone(),
                     state_spawn.telegram_bots.as_ref(),
                     state_spawn.discord_http.as_ref(),
@@ -1087,8 +1088,8 @@ pub(crate) async fn handle_message(
                     delivery_scope,
                     None,
                 )
-                .await
-                {
+                .await;
+                if let Err(e) = delivered {
                     tracing::warn!(target: "channel", error = %e, "deliver_agent_final_to_contact failed; sending to Telegram only");
                     let auto_ctx = WorkspaceAutoImageContext {
                         root: ws_root.as_path(),
@@ -1103,6 +1104,17 @@ pub(crate) async fn handle_message(
                         Some(auto_ctx),
                     )
                     .await;
+                } else if !crate::background_jobs::is_background_handoff_response(&to_send) {
+                    crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                        state_spawn.clone(),
+                        canonical_chat_id_spawn,
+                        persona_id,
+                        None,
+                        None,
+                        task_prompt,
+                        to_send,
+                        false,
+                    );
                 }
             }
             Err(e) => {
