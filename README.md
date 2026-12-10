@@ -14,17 +14,31 @@
   <a href="README.ja.md">日本語</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/kenpyfin/meido/releases/latest"><img src="https://img.shields.io/github/v/release/kenpyfin/meido?label=release" alt="Latest release"></a>
+  <a href="https://github.com/kenpyfin/meido/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kenpyfin/meido/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational" alt="Platforms: Linux, macOS, Windows">
+</p>
+
 One conversation, kept alive by multi-dimensional context: three-tier memory, MemPalace recall,
 a service briefing, and an Obsidian vault. One Rust runtime carries that conversation across the
 web and chat, through scheduled jobs, with SOP guardrails and a history you can trace.
 
+### What's New
+
+**v1.9.0 — Headmaid.** A floating service maid on the desk. Speak or type to brief, look up, and
+dispatch work; she announces when a persona finishes or a schedule returns.
+[Changelog](CHANGELOG.md) · [Releases](https://github.com/kenpyfin/meido/releases)
+
+Also recent: Interactive Canvas mini-apps beside the thread, and on-demand Model / Style in the composer.
+
 [Keep the chat going →](#quick-start)
 
 <p align="center">
-  <img src="assets/meido-desk.jpg" alt="The Meido desk: one transcript, topics beside it, and the service briefing above the thread" width="920">
+  <img src="assets/meido-desk.jpg" alt="The Meido desk: one transcript, canvas rail beside it, and the service briefing above the thread" width="920">
 </p>
 
-<p align="center"><em>One desk, one transcript. Topics title stretches of that log. The service briefing sits above the thread. Focus and Transcript are two views of the same chat.</em></p>
+<p align="center"><em>One desk, one transcript. The canvas rail holds live mini-apps beside the thread. The service briefing sits above it. Focus and Transcript are two views of the same chat.</em></p>
 
 ## Stop opening a new chat
 
@@ -47,8 +61,8 @@ what the work still depends on.
 **Recall on demand.** MemPalace and the Obsidian vault bring back what this turn needs. The
 archive is not pasted into the prompt, and it is not abandoned inside a dead session.
 
-**Focus that moves.** The service briefing and the topic list say what the conversation is doing
-now. Older turns remain part of the history.
+**Focus that moves.** The service briefing states what the conversation is doing now. The canvas
+rail can hold live mini-apps beside the thread. Older turns remain part of the history.
 
 ## New chat vs. the same chat
 
@@ -101,9 +115,9 @@ agent.
 The engine is a choice. The context is not. Each persona can run the Classic tool loop, Cursor,
 or Gemini ADK. Memory, permissions, hooks, and delivery stay wrapped around that choice.
 
-The chat model is not the background model. A system LLM does quiet work such as topic titles
-and the service briefing. If that pair is missing, the job is skipped. It does not silently borrow the
-persona's chat model.
+The chat model is not the background model. A system LLM does quiet work such as the service
+briefing and Headmaid announcements. If that pair is missing, the job is skipped. It does not
+silently borrow the persona's chat model.
 
 Work has a procedure. Vault SOPs are part of context. Tools are authorized on the server.
 Secrets stay masked. Paths are scoped per persona. A finished turn leaves history and artifacts
@@ -127,11 +141,22 @@ external paths. Several personas can share a chat. Each one answers with its own
 ### The ongoing chat
 
 The desk is the conversation. Personas, groups, and the board sit in the sidebar. The open
-persona keeps one transcript. A topic list beside it titles stretches of that same log, and
-filtering titles does not open a new session. Above the thread, the service briefing states
-what this chat is doing now. Focus and Transcript are two views of it. Hide scheduled keeps
-scheduled runs out of the way without removing them. Side chats stay attached to this thread.
-Bookmarks jump back to a message in it.
+persona keeps one transcript. Beside the thread, the Interactive Canvas Rail holds sandboxed
+HTML mini-apps the persona builds with `canvas_app` — live state and send stay bridged to the
+composer. Above the thread, the service briefing states what this chat is doing now. Focus and
+Transcript are two views of it. Hide scheduled keeps scheduled runs out of the way without
+removing them. Side chats stay attached to this thread. Bookmarks jump back to a message in it.
+Model and Style above the composer change the engine route and tone for that turn without
+editing Persona settings.
+
+### Headmaid
+
+When Headmaid is on, a floating service maid sits over the desk. Tap her to open the tray, drag
+her anywhere, or move her with Alt + arrow keys. Speak or type: she answers from the Service
+briefing and persona memory, sends work to the right persona, and plays a short spoken briefing
+when a reply finishes or a schedule returns. Engines: Gemini Live, OpenAI Realtime, or any
+Meido LLM through speech-to-text and text-to-speech. Setup has a Headmaid step; Settings has a
+Headmaid page.
 
 ### Context that keeps it going
 
@@ -145,8 +170,9 @@ memory is in [Memory File Spec](#memory-file-spec).
 
 Type `@Name` to invite another persona. Guests answer as themselves, in the order you tagged
 them, on the host transcript. A group is a separate conversation, with its own transcript.
-The board is four stages: TODO, PLAN, BUILD, and VERIFY. Deploy and Complete sit on every
-card. Today, above the columns, is the live overview of cards, runs, and upcoming work.
+The board is four stages: TODO, PLAN, BUILD, and VERIFY. Action and Complete sit on every
+card; stage results land in per-column notes. Today, above the columns, is the live overview of
+cards, runs, and upcoming work.
 
 ### Work that continues
 

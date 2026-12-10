@@ -1,12 +1,18 @@
 /**
- * Headmaid thread continuity. Keeps the last few finished turns in sessionStorage so a
- * remount or reload still has follow-up context without looking everything up again.
+ * Headmaid thread continuity. The tray shows the full transcript. Only the model context
+ * is capped. sessionStorage keeps a long tail so a remount still shows recent chat.
  */
 
 import type { CoordinatorTranscriptItem, CoordinatorTurn } from './types'
 
-/** Finished user/assistant turns replayed into the next chat or live call (~five exchanges). */
+/**
+ * Finished user/assistant messages sent into the next chat or live call as model context.
+ * This does not limit what the operator sees in the tray.
+ */
 export const HISTORY_TURNS = 10
+
+/** Soft cap for sessionStorage only (quota). The live React state is not trimmed. */
+export const TRANSCRIPT_STORAGE_KEEP = 200
 
 const STORAGE_PREFIX = 'meido.coordinator.transcripts.'
 
@@ -61,8 +67,8 @@ export function saveStoredTranscripts(
   const key = transcriptStorageKey(chatId)
   if (!key || typeof window === 'undefined') return
   try {
-    // Keep enough finished turns for HISTORY_TURNS plus a little streaming headroom.
-    const keep = items.slice(-(HISTORY_TURNS * 2 + 8))
+    // Soft quota only. Model context still uses HISTORY_TURNS via historyFromTranscripts.
+    const keep = items.slice(-TRANSCRIPT_STORAGE_KEEP)
     window.sessionStorage.setItem(key, JSON.stringify(keep))
   } catch {
     // Quota or private mode — continuity is best-effort.

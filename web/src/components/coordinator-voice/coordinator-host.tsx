@@ -353,29 +353,12 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     [],
   )
 
-  /** Keep announced briefings in the Headmaid thread so the next ask still knows them. */
-  const rememberAnnouncement = useCallback(
-    (briefing: CoordinatorBriefingItem) => {
-      const text = briefing.spoken_text.trim()
-      if (!text) return
-      pushTranscript({
-        id: `briefing:${briefing.id}`,
-        role: 'assistant',
-        text: `Briefing — ${briefing.persona_name}: ${text}`,
-        final: true,
-        at: Date.now(),
-        source: 'voice',
-      })
-    },
-    [pushTranscript],
-  )
-
   const playBriefing = useCallback(
     async (briefing: CoordinatorBriefingItem) => {
       setError('')
       const transport = transportRef.current
       if (transport) {
-        // Live / stitched engines put the announcement into the call and the thread.
+        // Live / stitched engines put the announcement into the call context and speak it.
         // Server-side recent briefings also cover typed follow-ups after the fact.
         transport.injectBriefingNotice(briefing.spoken_text)
         void markPlayed(briefing)
@@ -395,7 +378,6 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         setPlaying(briefing.id, briefing.persona_name)
         await handle.done
         if (speechRef.current === handle) {
-          rememberAnnouncement(briefing)
           void markPlayed(briefing)
         }
       } catch (err) {
@@ -404,7 +386,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         if (playingIdRef.current === briefing.id) setPlaying(null)
       }
     },
-    [markPlayed, rememberAnnouncement, setPlaying],
+    [markPlayed, setPlaying],
   )
   const playBriefingRef = useRef(playBriefing)
   playBriefingRef.current = playBriefing
@@ -476,7 +458,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         for (const briefing of fresh) {
           const live = transportRef.current
           if (deliveryRef.current === 'auto_speak' && live) {
-            // Mirror playBriefing's live path so announcements enter Headmaid history.
+            // Live call: speak into the call context without adding a tray chat message.
             await playBriefingRef.current(briefing)
           } else if (deliveryRef.current === 'auto_speak' && audioRunning()) {
             await playBriefingRef.current(briefing)

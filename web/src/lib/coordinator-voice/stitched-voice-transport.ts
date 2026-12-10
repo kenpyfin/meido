@@ -343,14 +343,6 @@ export class StitchedVoiceTransport implements CoordinatorTransport {
 
   injectBriefingNotice(text: string): void {
     this.enqueue(async () => {
-      this.options.events.onTranscript({
-        id: `b:${Date.now()}`,
-        role: 'assistant',
-        text,
-        final: true,
-        at: Date.now(),
-        source: 'voice',
-      })
       await this.speak(text)
     })
   }

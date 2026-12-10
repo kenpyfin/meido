@@ -14,17 +14,30 @@
   <a href="README.ja.md">日本語</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/kenpyfin/meido/releases/latest"><img src="https://img.shields.io/github/v/release/kenpyfin/meido?label=release" alt="Latest release"></a>
+  <a href="https://github.com/kenpyfin/meido/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kenpyfin/meido/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational" alt="Platforms: Linux, macOS, Windows">
+</p>
+
 一つの会話を、多次元のコンテキストが生かします。3 層のメモリ、MemPalace のリコール、
 Service briefing、そして Obsidian の Vault です。一つの Rust ランタイムが、その会話を
 Web と各チャット、スケジュールジョブへ運び、SOP のガードレールと追跡できる履歴を伴います。
 
+### 新着
+
+**v1.9.0 — Headmaid。** デスクに浮かぶサービスメイド。話しかけるか打ち込んでブリーフィング、照会、依頼。Persona の完了やスケジュールの戻りを知らせます。
+[Changelog](CHANGELOG.md) · [Releases](https://github.com/kenpyfin/meido/releases)
+
+ほかにも、スレッド横の Interactive Canvas ミニアプリと、コンポーザ上の都度 Model / Style。
+
 [チャットを続ける →](#クイックスタート)
 
 <p align="center">
-  <img src="assets/meido-desk.jpg" alt="Meido のデスク。一つの記録、その横のトピック、スレッド上の Service briefing" width="920">
+  <img src="assets/meido-desk.jpg" alt="Meido のデスク。一つの記録、その横の Canvas レール、スレッド上の Service briefing" width="920">
 </p>
 
-<p align="center"><em>一つのデスク、一つの記録。トピックはその記録の区切りに題を付けます。Service briefing はスレッドの上にあります。Focus と Transcript は、同じチャットの二つの見方です。</em></p>
+<p align="center"><em>一つのデスク、一つの記録。Canvas レールはスレッドの横でライブのミニアプリを持ちます。Service briefing はスレッドの上にあります。Focus と Transcript は、同じチャットの二つの見方です。</em></p>
 
 ## 新しいチャットを開くのは、やめる
 
@@ -46,8 +59,8 @@ Meido にセッションの境目はありません。毎ターン、コンテ�
 **必要なときだけ呼び戻す。** MemPalace と Obsidian の Vault は、このターンに要るものだけを戻します。
 書庫をプロンプトへ貼り付けず、終わったセッションの中へ置き去りのままにしません。
 
-**フォーカスは作業とともに動く。** Service briefing とトピックの一覧が、今この会話が何をしているかを示します。
-それより前のターンは、履歴の中に残ります。
+**フォーカスは作業とともに動く。** Service briefing が、今この会話が何をしているかを示します。
+Canvas レールはスレッドの横でライブのミニアプリを持てます。それより前のターンは、履歴の中に残ります。
 
 ## 新しいチャットか、同じチャットか
 
@@ -123,10 +136,20 @@ Persona には、名前、エンジン、モデル、自分のメモリ、Servic
 ### 続くチャット
 
 デスクが、その会話です。サイドバーには Persona、グループ、ボードがあります。開いている Persona は
-一つの記録を保ちます。横のトピック一覧は、同じ記録の区切りに題を付け、題の絞り込みは新しいセッションを開きません。
+一つの記録を保ちます。スレッド横の Interactive Canvas レールは、Persona が `canvas_app` で作る
+サンドボックス HTML ミニアプリを持ち、状態と送信はコンポーザへ橋渡しされます。
 スレッドの上にある Service briefing が、このチャットが今していることを示します。Focus と Transcript は、その二つの見方です。
 Hide scheduled は、定期実行を視界から外します。削除はしません。Side chats はこのスレッドに付いたままです。
-ブックマークは、その中のメッセージへ戻ります。
+ブックマークは、その中のメッセージへ戻ります。コンポーザ上の Model と Style は、Persona 設定を変えずに、
+そのターンのエンジン経路と口調を切り替えます。
+
+### Headmaid
+
+Headmaid をオンにすると、デスクにサービスメイドが浮かびます。タップでトレイを開き、どこへでもドラッグでき、
+Alt + 矢印キーでも動かせます。話すか打つかで、Service briefing と Persona メモリから答え、
+適切な Persona へ仕事を送り、返信の完了やスケジュールの戻りで短いブリーフィングを再生します。
+エンジンは Gemini Live、OpenAI Realtime、または STT/TTS 経由の任意の Meido LLM。
+セットアップに Headmaid の手順があり、設定に Headmaid のページがあります。
 
 ### 会話を続けるコンテキスト
 
@@ -138,7 +161,7 @@ Persona メモリの項目ごとの仕様は、[英語版 README のメモリ仕
 
 `@Name` と書くと、別の Persona を招けます。ゲストは、タグした順に、自分自身として、ホストの記録へ答えます。
 グループは別の会話で、自分の記録を持ちます。ボードは四つの段階です。TODO、PLAN、BUILD、VERIFY。
-どのカードにも Deploy と Complete があります。列の上にある Today は、カード、実行、これから始まる作業のライブ概要です。
+どのカードにも Action と Complete があり、段階の結果は列ごとのメモに入ります。列の上にある Today は、カード、実行、これから始まる作業のライブ概要です。
 
 ### 続きの作業
 

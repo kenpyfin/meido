@@ -299,6 +299,8 @@ describe('CoordinatorHost', () => {
     })
     expect(mocks.speak).toHaveBeenCalledWith(expect.objectContaining({ briefingId: 2, chatId: 1 }))
     expect(mocks.setCoordinatorBriefingStatus).toHaveBeenCalledWith(1, 2, 'played')
+    expect(container.textContent).not.toContain('Briefing —')
+    expect(container.querySelector('[data-role="assistant"]')).toBeNull()
   })
 
   it('speaks a new briefing on its own in Auto-speak when audio is unlocked', async () => {

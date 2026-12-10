@@ -41,8 +41,8 @@ const ROSTER_BRIEFING_BUDGET: usize = 2_400;
 const ROSTER_BRIEFING_MIN: usize = 120;
 const ROSTER_BRIEFING_MAX: usize = 320;
 const ROSTER_ROLE_CHARS: usize = 70;
-/// Last turns of the typed or spoken thread, kept for text-to-voice continuity.
-/// Recent Headmaid turns kept for continuity (~five exchanges).
+/// Last Headmaid messages kept for model continuity (individual messages, not exchanges).
+/// This caps prompt context only; the tray UI keeps a longer transcript on the client.
 pub const HISTORY_TURNS: usize = 10;
 pub const HISTORY_TAIL_CHARS: usize = 1_800;
 /// Roster always leaves at least this much room when a history tail exists.
@@ -59,6 +59,7 @@ pub const RAW_READ_CHARS: usize = 16_000;
 /// Tool-use rounds per typed / standard_llm Headmaid turn before she stops and asks for a narrower ask.
 pub const CHAT_TOOL_ROUNDS: usize = 6;
 const CHAT_REPLY_CHARS: usize = 2_000;
+/// Same as [`HISTORY_TURNS`]: last N messages for typed Headmaid chat context.
 const CHAT_HISTORY_TURNS: usize = 10;
 const CHAT_HISTORY_LINE_CHARS: usize = 1_500;
 const BRIEFING_REPLY_READ_CHARS: usize = 6_000;
