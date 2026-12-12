@@ -7,6 +7,7 @@ import type {
   CoordinatorVoiceState,
   DeliveryMode,
 } from '@/lib/coordinator-voice/types'
+import { BriefingDeliveryToggle, deliveryModeHint } from './briefing-delivery-toggle'
 import { LiveWaveform, type LevelStore } from './live-waveform'
 import type { MascotAnchor, MascotViewport } from './mascot-position'
 
@@ -95,6 +96,7 @@ export type CoordinatorTrayProps = {
   onOpenPersona: (briefing: CoordinatorBriefingItem) => void
   onDismissBriefing: (briefing: CoordinatorBriefingItem) => void
   onMarkAllPlayed: () => void
+  onDismissAllBriefings: () => void
   onOpenSettings: () => void
   onClose: () => void
 }
@@ -141,14 +143,16 @@ function BriefingCard({
   const unread = briefing.status === 'unread'
   return (
     <article
-      className="rounded-md border border-[color:var(--mc-border-soft)] p-3"
+      className={`rounded-lg border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-surface-elevated)]/45 p-3 ${
+        unread ? 'border-l-2 border-l-[color:var(--mc-accent-brass)]' : ''
+      }`}
       data-briefing-id={briefing.id}
       data-status={briefing.status}
       aria-label={`Briefing from ${briefing.persona_name}`}
     >
       <header className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-medium">{briefing.persona_name}</span>
-        <span className="text-muted-foreground">
+        <span className="font-medium text-foreground">{briefing.persona_name}</span>
+        <span className="text-[11px] text-muted-foreground">
           {unread ? 'New' : 'Played'}
           {timeLabel(briefing.created_at) ? ` · ${timeLabel(briefing.created_at)}` : ''}
         </span>
@@ -156,21 +160,21 @@ function BriefingCard({
       {briefing.task_prompt ? (
         <p className="mt-1 text-xs text-muted-foreground">Task: {clip(briefing.task_prompt, 120)}</p>
       ) : null}
-      <p className="mt-2 text-sm leading-snug">{briefing.spoken_text}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <p className="mt-1.5 text-sm leading-relaxed">{briefing.spoken_text}</p>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
         {playing ? (
-          <Button type="button" size="sm" variant="secondary" onClick={onPause}>
+          <Button type="button" size="xs" variant="secondary" onClick={onPause}>
             Pause
           </Button>
         ) : (
-          <Button type="button" size="sm" variant="secondary" onClick={onPlay}>
+          <Button type="button" size="xs" variant="secondary" onClick={onPlay}>
             Play briefing
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" onClick={onOpen}>
+        <Button type="button" size="xs" variant="outline" onClick={onOpen}>
           Open {briefing.persona_name}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onDismiss}>
+        <Button type="button" size="xs" variant="ghost" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>
@@ -216,10 +220,10 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
   return (
     <section
       role="region"
-      aria-label="Meido Coordinator"
+      aria-label="Headmaid"
       data-anchored={anchor ? 'true' : 'false'}
       style={placement}
-      className={`fixed z-40 flex flex-col rounded-lg border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-bg-panel)] shadow-lg ${
+      className={`fixed z-40 flex flex-col overflow-hidden rounded-xl border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-bg-panel)] shadow-2xl ${
         anchor
           ? ''
           : 'right-3 top-14 max-h-[min(72vh,640px)] w-[min(440px,calc(100vw-1.5rem))]'
@@ -228,26 +232,26 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
         if (event.key === 'Escape') props.onClose()
       }}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-[color:var(--mc-border-soft)] px-3 py-2">
+      <header className="flex items-center justify-between gap-2 border-b border-[color:var(--mc-border-soft)] bg-[color:var(--mc-surface-elevated)]/35 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <h2 className="mc-display-title text-lg leading-none">Coordinator</h2>
+          <h2 className="mc-display-title text-[1.05rem] leading-none tracking-tight">Headmaid</h2>
           <button
             type="button"
-            className="min-w-0 truncate rounded-full border border-[color:var(--mc-border-soft)] px-2 py-0.5 text-xs text-muted-foreground hover:bg-[color:var(--mc-surface-elevated)]"
-            title="Open Coordinator settings"
+            className="min-w-0 truncate rounded-md border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-surface-elevated)]/70 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-[color:var(--mc-surface-elevated)] hover:text-foreground"
+            title="Open Headmaid settings"
             onClick={props.onOpenSettings}
           >
             {statusLabel || 'Settings'}
           </button>
         </div>
-        <Button type="button" size="sm" variant="secondary" onClick={props.onClose}>
+        <Button type="button" size="xs" variant="secondary" onClick={props.onClose}>
           Close
         </Button>
       </header>
 
-      <div ref={logRef} className="flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto px-3 py-3" aria-live="polite">
+      <div ref={logRef} className="flex min-h-[120px] flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3" aria-live="polite">
         {empty ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="rounded-lg border border-dashed border-[color:var(--mc-border-soft)] px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
             Ask about any persona, or tell me what to hand off. Type below, or press Voice and speak.
           </p>
         ) : null}
@@ -262,11 +266,18 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
             onDismiss={() => props.onDismissBriefing(briefing)}
           />
         ))}
-        {unreadCount > 1 ? (
-          <div>
-            <Button type="button" size="sm" variant="ghost" onClick={props.onMarkAllPlayed}>
-              Mark all played
-            </Button>
+        {briefings.length > 1 || unreadCount > 1 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {unreadCount > 1 ? (
+              <Button type="button" size="xs" variant="ghost" onClick={props.onMarkAllPlayed}>
+                Mark all played
+              </Button>
+            ) : null}
+            {briefings.length > 1 ? (
+              <Button type="button" size="xs" variant="ghost" onClick={props.onDismissAllBriefings}>
+                Dismiss all
+              </Button>
+            ) : null}
           </div>
         ) : null}
         {transcripts.map((item) => (
@@ -276,10 +287,10 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
             data-final={item.final ? 'true' : 'false'}
             className={
               item.role === 'user'
-                ? 'self-end rounded-md bg-[color:var(--mc-surface-elevated)] px-3 py-1.5 text-sm'
+                ? 'max-w-[85%] self-end rounded-xl border border-[color:var(--mc-border-soft)] bg-[color:var(--mc-surface-elevated)] px-3 py-1.5 text-sm leading-relaxed'
                 : item.role === 'system'
                   ? 'text-xs text-muted-foreground'
-                  : 'text-sm'
+                  : 'text-sm leading-relaxed'
             }
           >
             {item.text}
@@ -287,7 +298,7 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
         ))}
       </div>
 
-      <div className="border-t border-[color:var(--mc-border-soft)] px-3 py-2">
+      <div className="border-t border-[color:var(--mc-border-soft)] bg-[color:var(--mc-surface-elevated)]/25 px-3.5 py-2.5">
         {readyError ? (
           <p role="status" className="mb-2 text-xs text-muted-foreground">
             {readyError}
@@ -298,8 +309,8 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
             {error}
           </p>
         ) : null}
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground" role="status">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground" role="status">
             {voiceStateWord(voiceState)}
           </span>
           <LiveWaveform store={levelStore} active={connected && voiceState !== 'idle' && !muted} />
@@ -312,18 +323,19 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
           }}
         >
           <Input
-            aria-label="Message the Coordinator"
+            aria-label="Message Headmaid"
             autoComplete="off"
             value={input}
             placeholder="Ask or give a task"
+            className="h-8 text-sm"
             onChange={(event) => props.onInputChange(event.target.value)}
           />
-          <Button type="submit" variant="default" disabled={!canSend}>
+          <Button type="submit" size="default" variant="default" disabled={!canSend}>
             {sending ? 'Sending…' : 'Send'}
           </Button>
         </form>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex gap-2">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               size="sm"
@@ -339,27 +351,11 @@ export function CoordinatorTray(props: CoordinatorTrayProps) {
               </Button>
             ) : null}
           </div>
-          <div className="flex items-center gap-1" role="group" aria-label="Briefing delivery">
-            <Button
-              type="button"
-              size="sm"
-              variant={delivery === 'auto_speak' ? 'secondary' : 'ghost'}
-              aria-pressed={delivery === 'auto_speak'}
-              onClick={() => props.onDeliveryChange('auto_speak')}
-            >
-              Auto-speak
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={delivery === 'chime_click' ? 'secondary' : 'ghost'}
-              aria-pressed={delivery === 'chime_click'}
-              onClick={() => props.onDeliveryChange('chime_click')}
-            >
-              Chime + click
-            </Button>
-          </div>
+          <BriefingDeliveryToggle value={delivery} onChange={props.onDeliveryChange} />
         </div>
+        <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground" aria-live="polite">
+          {deliveryModeHint(delivery)}
+        </p>
       </div>
     </section>
   )

@@ -14,16 +14,29 @@
   <a href="README.ja.md">日本語</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/kenpyfin/meido/releases/latest"><img src="https://img.shields.io/github/v/release/kenpyfin/meido?label=release" alt="Latest release"></a>
+  <a href="https://github.com/kenpyfin/meido/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kenpyfin/meido/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-informational" alt="Platforms: Linux, macOS, Windows">
+</p>
+
 一场对话，靠多维上下文维持：三层记忆、MemPalace 召回、Service briefing，以及 Obsidian 知识库。
 一个 Rust 运行时把这场对话带到网页和各个聊天渠道，并接上定时任务、SOP 约束和可追溯的历史。
+
+### 新变化
+
+**v1.9.0 — Headmaid。** 操作台上的浮动服务女仆。可语音或文字简报、查询与派工；Persona 完成或定时任务返回时她会播报。
+[Changelog](CHANGELOG.md) · [Releases](https://github.com/kenpyfin/meido/releases)
+
+近期还有：线程旁的 Interactive Canvas 迷你应用，以及输入框上方的按需 Model / Style。
 
 [让对话继续 →](#快速开始)
 
 <p align="center">
-  <img src="assets/meido-desk.jpg" alt="Meido 操作台：同一份记录、旁边的话题列表，以及线程上方的 Service briefing" width="920">
+  <img src="assets/meido-desk.jpg" alt="Meido 操作台：同一份记录、旁边的 Canvas 栏，以及线程上方的 Service briefing" width="920">
 </p>
 
-<p align="center"><em>一张操作台，一份记录。话题给这段记录里的各段起标题。Service briefing 位于线程上方。Focus 和 Transcript 是同一场对话的两种视图。</em></p>
+<p align="center"><em>一张操作台，一份记录。Canvas 栏在线程旁承载实时迷你应用。Service briefing 位于线程上方。Focus 和 Transcript 是同一场对话的两种视图。</em></p>
 
 ## 不必再开一个新对话
 
@@ -43,7 +56,7 @@ Meido 没有会话边界。每一轮都会整理上下文，所以同一场对�
 **按需召回。** MemPalace 和 Obsidian 知识库只带回这一轮需要的内容。资料库不会整段贴进提示词，
 也不会被关进一个已经结束的会话。
 
-**焦点跟着工作移动。** Service briefing 和话题列表说明这场对话现在在做什么。更早的回合仍留在历史里。
+**焦点跟着工作移动。** Service briefing 说明这场对话现在在做什么。Canvas 栏可以在线程旁承载实时迷你应用。更早的回合仍留在历史里。
 
 ## 新对话，还是同一场对话
 
@@ -117,10 +130,16 @@ Meido 没有会话边界。每一轮都会整理上下文，所以同一场对�
 ### 持续的对话
 
 操作台就是这场对话。侧栏里是 Persona、群组和看板。打开的 Persona 保持一份记录。
-旁边的话题列表给同一份记录里的各段起标题，筛选标题也不会新开一个会话。
+线程旁的 Interactive Canvas 栏承载 Persona 用 `canvas_app` 构建的沙箱 HTML 迷你应用，状态与发送仍桥接到输入框。
 线程上方的 Service briefing 写明这场聊天现在在做什么。Focus 和 Transcript 是它的两种视图。
 Hide scheduled 把定时运行先收起来，并不删除它们。Side chats 仍附在这条线程上。
-书签跳回其中的某条消息。
+书签跳回其中的某条消息。输入框上方的 Model 和 Style 可在不改 Persona 设置的情况下，改变这一轮的引擎路由与语气。
+
+### Headmaid
+
+开启 Headmaid 后，操作台上会浮着一位服务女仆。点她打开托盘，可拖到任意位置，也可用 Alt + 方向键移动。
+语音或文字提问：她根据 Service briefing 和 Persona 记忆回答，把任务派给合适的 Persona，并在回复完成或定时任务返回时播放简短播报。
+引擎可选 Gemini Live、OpenAI Realtime，或通过语音识别与合成接任意 Meido LLM。设置向导有 Headmaid 步骤，设置里有 Headmaid 页。
 
 ### 让对话继续的上下文
 
@@ -132,7 +151,7 @@ Persona 记忆的逐字段说明见[英文 README 的记忆规范](README.md#mem
 
 输入 `@Name` 邀请另一个 Persona。访客按你标注的顺序、以自己的身份在宿主记录上回答。
 群组是另一场对话，有自己的记录。看板有四个阶段：TODO、PLAN、BUILD、VERIFY。
-每张卡片都有 Deploy 和 Complete。栏位上方的 Today 是卡片、运行和即将开始的工作的实时概览。
+每张卡片都有 Action 和 Complete；阶段结果写入各栏备注。栏位上方的 Today 是卡片、运行和即将开始的工作的实时概览。
 
 ### 继续进行的工作
 

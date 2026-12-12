@@ -48,6 +48,18 @@ beforeEach(() => {
   window.localStorage.clear()
   window.innerWidth = 1280
   window.innerHeight = 800
+  // No continuous RAF loop in tests. Happy-dom never drains requestAnimationFrame.
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: String(query).includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -68,9 +80,9 @@ describe('mascot helpers', () => {
   })
 
   it('builds the accessible label', () => {
-    expect(mascotLabel(0, null)).toBe('Coordinator')
-    expect(mascotLabel(3, null)).toBe('Coordinator, 3 new briefings')
-    expect(mascotLabel(1, 'Speaking')).toBe('Coordinator, 1 new briefing, Speaking')
+    expect(mascotLabel(0, null)).toBe('Headmaid')
+    expect(mascotLabel(3, null)).toBe('Headmaid, 3 new briefings')
+    expect(mascotLabel(1, 'Speaking')).toBe('Headmaid, 1 new briefing, Speaking')
   })
 
   it('keeps the closed mouth at the original smile and opens it for speech', () => {
@@ -84,7 +96,7 @@ describe('CoordinatorMascot', () => {
   it('is one button with the maid drawn inside and no frame', async () => {
     await render(props())
     expect(container.querySelectorAll('button')).toHaveLength(1)
-    expect(button().getAttribute('aria-label')).toBe('Coordinator')
+    expect(button().getAttribute('aria-label')).toBe('Headmaid')
     expect(button().getAttribute('aria-pressed')).toBe('false')
     expect(button().querySelector('svg')).not.toBeNull()
     // Every id carries the prefix so two copies on a page never share gradients.
@@ -181,7 +193,7 @@ describe('CoordinatorMascot', () => {
   it('shows unread briefings as a count and in the label', async () => {
     await render(props({ unreadCount: 3 }))
     expect(button().querySelector('.mc-badge-counter')?.textContent).toBe('3')
-    expect(button().getAttribute('aria-label')).toBe('Coordinator, 3 new briefings')
+    expect(button().getAttribute('aria-label')).toBe('Headmaid, 3 new briefings')
     await render(props({ unreadCount: 120 }))
     expect(button().querySelector('.mc-badge-counter')?.textContent).toBe('99+')
   })
@@ -195,7 +207,7 @@ describe('CoordinatorMascot', () => {
 
     await render(props({ connected: true, voiceState: 'speaking' }))
     expect(button().getAttribute('data-state')).toBe('speaking')
-    expect(button().getAttribute('aria-label')).toBe('Coordinator, Speaking')
+    expect(button().getAttribute('aria-label')).toBe('Headmaid, Speaking')
   })
 
   it('speaks while a briefing plays even with no call', async () => {
@@ -206,7 +218,7 @@ describe('CoordinatorMascot', () => {
   it('shows only the name on her plate while idle', async () => {
     await render(props())
     const plate = button().querySelector('.mc-coord-mascot-plate') as HTMLElement
-    expect(plate.textContent).toBe('Coordinator')
+    expect(plate.textContent).toBe('Headmaid')
     expect(plate.getAttribute('data-idle')).toBe('true')
   })
 })

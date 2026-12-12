@@ -322,7 +322,7 @@ export class StitchedVoiceTransport implements CoordinatorTransport {
         await this.speak(res.reply)
       }
     } catch (err) {
-      events.onError(err instanceof Error ? err.message : 'The Coordinator could not answer.')
+      events.onError(err instanceof Error ? err.message : 'Headmaid could not answer.')
     }
   }
 
@@ -343,14 +343,6 @@ export class StitchedVoiceTransport implements CoordinatorTransport {
 
   injectBriefingNotice(text: string): void {
     this.enqueue(async () => {
-      this.options.events.onTranscript({
-        id: `b:${Date.now()}`,
-        role: 'assistant',
-        text,
-        final: true,
-        at: Date.now(),
-        source: 'voice',
-      })
       await this.speak(text)
     })
   }

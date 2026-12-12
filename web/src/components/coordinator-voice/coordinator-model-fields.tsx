@@ -10,7 +10,7 @@ import type { CoordinatorEngine } from '@/lib/coordinator-voice/types'
 type Api = <T>(path: string, init?: RequestInit) => Promise<T>
 
 /**
- * Engine, key, and model. The onboarding step and Settings → Coordinator both render this,
+ * Engine, key, and model. The onboarding step and Settings → Headmaid both render this,
  * so a key that is `(set)` reads the same in both places.
  */
 export function CoordinatorModelFields({
@@ -35,7 +35,7 @@ export function CoordinatorModelFields({
           disabled={busy}
           onValueChange={(value) => controller.setEngine(value as CoordinatorEngine)}
         >
-          <SelectTrigger aria-label="Coordinator engine" className="w-full">
+          <SelectTrigger aria-label="Headmaid engine" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -114,7 +114,7 @@ export function CoordinatorModelFields({
             <ModelSelect
               value={draft.model}
               options={controller.realtimeModels.map((id) => ({ id }))}
-              ariaLabel="Coordinator model"
+              ariaLabel="Headmaid model"
               disabled={busy || controller.loadingModels}
               onChange={(id) => controller.update({ model: id })}
               emptyHint={

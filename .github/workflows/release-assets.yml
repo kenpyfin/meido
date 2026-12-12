@@ -32,6 +32,16 @@ jobs:
             bin: meido
             target_triple: x86_64-unknown-linux-gnu
             archive_ext: tar.gz
+          - label: macos-aarch64
+            os: macos-latest
+            bin: meido
+            target_triple: aarch64-apple-darwin
+            archive_ext: tar.gz
+          - label: macos-x86_64
+            os: macos-13
+            bin: meido
+            target_triple: x86_64-apple-darwin
+            archive_ext: tar.gz
           - label: windows-x86_64
             os: windows-latest
             bin: meido.exe
@@ -62,7 +72,7 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Package archive (Linux)
+      - name: Package archive (Unix)
         if: matrix.archive_ext == 'tar.gz'
         shell: bash
         run: |

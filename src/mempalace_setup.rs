@@ -19,6 +19,8 @@ const VENV_DIR_NAME: &str = "mempalace-venv";
 const PALACE_DIR_NAME: &str = "mempalace";
 const PIP_TIMEOUT: Duration = Duration::from_secs(600);
 const VENV_TIMEOUT: Duration = Duration::from_secs(120);
+/// Import probe only — keep short so fuseblk / slow disks cannot block the web UI bind.
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub fn apply_managed_mempalace(config: &mut Config) {
     if !config.mempalace.endpoint.trim().is_empty() || !config.mempalace.command.trim().is_empty() {
@@ -102,16 +104,24 @@ pub fn ensure_managed_mempalace(config: &Config) -> Result<(), String> {
             python.display()
         ));
     }
-    if !imports_mcp_server(&python)? {
-        tracing::info!("Installing mempalace into {}", venv.display());
-        let python_s = python.to_string_lossy().to_string();
-        run_quiet(
-            &python_s,
-            &["-m", "pip", "install", "mempalace"],
-            PIP_TIMEOUT,
-        )?;
+    // Prefer the on-disk package check. Spawning `import mempalace.mcp_server` on
+    // fuseblk can hang for minutes and blocks startup before the web UI binds.
+    if venv_package_present(&venv, "mempalace") {
+        tracing::info!(
+            "MemPalace MCP ready (package present): {} -m mempalace.mcp_server --palace {}",
+            python.display(),
+            palace.display()
+        );
+        return Ok(());
     }
-    if !imports_mcp_server(&python)? {
+    tracing::info!("Installing mempalace into {}", venv.display());
+    let python_s = python.to_string_lossy().to_string();
+    run_quiet(
+        &python_s,
+        &["-m", "pip", "install", "mempalace"],
+        PIP_TIMEOUT,
+    )?;
+    if !venv_package_present(&venv, "mempalace") && !imports_mcp_server(&python)? {
         return Err(
             "mempalace installed but `import mempalace.mcp_server` failed. Recall stays on the existing search until this imports."
                 .into(),
@@ -171,13 +181,37 @@ fn mcp_args(palace: &Path) -> Vec<String> {
 }
 
 fn imports_mcp_server(python: &Path) -> Result<bool, String> {
-    let output = Command::new(python)
+    let mut child = Command::new(python)
         .args(["-c", "import mempalace.mcp_server"])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|err| format!("failed to run {}: {err}", python.display()))?;
-    Ok(output.status.success())
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.success()),
+            Ok(None) => {
+                if start.elapsed() > IMPORT_TIMEOUT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    warn!(
+                        "MemPalace import probe timed out after {}s; treating as not ready",
+                        IMPORT_TIMEOUT.as_secs()
+                    );
+                    return Ok(false);
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+            Err(err) => {
+                return Err(format!(
+                    "MemPalace import probe wait failed on {}: {err}",
+                    python.display()
+                ));
+            }
+        }
+    }
 }
 
 fn run_quiet(cmd: &str, args: &[&str], timeout: Duration) -> Result<(), String> {

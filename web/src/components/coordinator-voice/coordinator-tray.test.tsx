@@ -47,6 +47,7 @@ function makeProps(overrides: Partial<CoordinatorTrayProps> = {}): CoordinatorTr
     onOpenPersona: vi.fn(),
     onDismissBriefing: vi.fn(),
     onMarkAllPlayed: vi.fn(),
+    onDismissAllBriefings: vi.fn(),
     onOpenSettings: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
@@ -78,7 +79,7 @@ describe('CoordinatorTray', () => {
   it('is fixed outside the thread layout and names its first action', async () => {
     await render(makeProps())
     const region = container.querySelector('[role="region"]') as HTMLElement
-    expect(region.getAttribute('aria-label')).toBe('Meido Coordinator')
+    expect(region.getAttribute('aria-label')).toBe('Headmaid')
     for (const cls of ['fixed', 'top-14', 'right-3', 'z-40', 'w-[min(440px,calc(100vw-1.5rem))]']) {
       expect(region.className).toContain(cls)
     }
@@ -109,7 +110,7 @@ describe('CoordinatorTray', () => {
   it('sends typed text on submit and reports input changes', async () => {
     const props = makeProps({ input: 'status of Nova?' })
     await render(props)
-    const input = container.querySelector('input[aria-label="Message the Coordinator"]') as HTMLInputElement
+    const input = container.querySelector('input[aria-label="Message Headmaid"]') as HTMLInputElement
     await act(async () => setInputValue(input, 'hello'))
     expect(props.onInputChange).toHaveBeenCalledWith('hello')
     const form = container.querySelector('form') as HTMLFormElement
@@ -175,11 +176,30 @@ describe('CoordinatorTray', () => {
     expect(props.onMarkAllPlayed).toHaveBeenCalledTimes(1)
   })
 
+  it('offers Dismiss all when several briefings are stacked', async () => {
+    await render(makeProps({ briefings: [briefing] }))
+    expect(buttonByText(container, 'Dismiss all')).toBeUndefined()
+    const props = makeProps({
+      briefings: [
+        briefing,
+        { ...briefing, id: 8, status: 'played' },
+      ],
+    })
+    await render(props)
+    expect(buttonByText(container, 'Mark all played')).toBeUndefined()
+    await act(async () => buttonByText(container, 'Dismiss all')?.click())
+    expect(props.onDismissAllBriefings).toHaveBeenCalledTimes(1)
+  })
+
   it('switches briefing delivery and marks the selected mode', async () => {
     const props = makeProps({ delivery: 'chime_click' })
     await render(props)
-    expect(buttonByText(container, 'Chime + click')?.getAttribute('aria-pressed')).toBe('true')
-    expect(buttonByText(container, 'Auto-speak')?.getAttribute('aria-pressed')).toBe('false')
+    expect(container.textContent).toContain('When a briefing arrives')
+    expect(container.textContent).toContain('A chime plays. Press Play briefing on the card when you want to hear it.')
+    const group = container.querySelector('[role="radiogroup"]') as HTMLElement
+    expect(group.getAttribute('data-mode')).toBe('chime_click')
+    expect(buttonByText(container, 'Chime + click')?.getAttribute('aria-checked')).toBe('true')
+    expect(buttonByText(container, 'Auto-speak')?.getAttribute('aria-checked')).toBe('false')
     await act(async () => buttonByText(container, 'Auto-speak')?.click())
     expect(props.onDeliveryChange).toHaveBeenCalledWith('auto_speak')
   })

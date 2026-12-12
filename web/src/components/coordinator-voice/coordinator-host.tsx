@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   COORDINATOR_SETTINGS_EVENT,
+  dismissAllCoordinatorBriefings,
   fetchCoordinatorBriefings,
   fetchCoordinatorSettings,
   markAllCoordinatorBriefingsRead,
@@ -18,12 +19,16 @@ import { OpenAiWebRtcTransport } from '@/lib/coordinator-voice/openai-webrtc-tra
 import { PcmStreamPlayer, speakCoordinatorText, type SpeechHandle } from '@/lib/coordinator-voice/pcm-player'
 import { StitchedVoiceTransport } from '@/lib/coordinator-voice/stitched-voice-transport'
 import { applyChatActions } from '@/lib/coordinator-voice/tool-executor'
+import {
+  historyFromTranscripts,
+  loadStoredTranscripts,
+  saveStoredTranscripts,
+} from '@/lib/coordinator-voice/transcript-history'
 import type {
   CoordinatorBriefingItem,
   CoordinatorSettingsResponse,
   CoordinatorTranscriptItem,
   CoordinatorTransport,
-  CoordinatorTurn,
   CoordinatorVoiceState,
   DeliveryMode,
   DispatchedRunInfo,
@@ -36,9 +41,10 @@ import { CoordinatorTray } from './coordinator-tray'
 import { createLevelStore } from './live-waveform'
 import type { MascotAnchor } from './mascot-position'
 
+export { historyFromTranscripts } from '@/lib/coordinator-voice/transcript-history'
+
 const DELIVERY_STORAGE_KEY = 'meido.coordinator.delivery'
 const MAX_TRANSCRIPTS = 60
-const HISTORY_TURNS = 12
 
 const ENGINE_LABELS: Record<string, string> = {
   gemini_live: 'Gemini Live',
@@ -54,17 +60,6 @@ export function upsertTranscript(
   const index = items.findIndex((existing) => existing.id === item.id)
   const next = index >= 0 ? items.map((existing, i) => (i === index ? item : existing)) : [...items, item]
   return next.length > MAX_TRANSCRIPTS ? next.slice(next.length - MAX_TRANSCRIPTS) : next
-}
-
-/** The last finished turns, for engines that need the thread replayed. */
-export function historyFromTranscripts(items: CoordinatorTranscriptItem[]): CoordinatorTurn[] {
-  const turns: CoordinatorTurn[] = []
-  for (const item of items) {
-    if (!item.final || !item.text.trim()) continue
-    if (item.role === 'system') continue
-    turns.push({ role: item.role, text: item.text })
-  }
-  return turns.slice(-HISTORY_TURNS)
 }
 
 function readDelivery(): DeliveryMode {
@@ -100,7 +95,7 @@ export type CoordinatorHostProps = {
 }
 
 /**
- * Mounted only while the Coordinator is on. It owns the call and the briefing queue, so both
+ * Mounted only while Headmaid is on. It owns the call and the briefing queue, so both
  * keep working when the tray is closed, and it always shows the floating mascot that opens the
  * tray. It makes no request until the operator acts, except
  * one briefing fetch when `/api/ops_poll` reports unread briefings. It opens no SSE stream.
@@ -119,7 +114,9 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
 }: CoordinatorHostProps) {
   const [anchor, setAnchor] = useState<MascotAnchor | null>(null)
   const [settings, setSettings] = useState<CoordinatorSettingsResponse | null>(null)
-  const [transcripts, setTranscripts] = useState<CoordinatorTranscriptItem[]>([])
+  const [transcripts, setTranscripts] = useState<CoordinatorTranscriptItem[]>(() =>
+    loadStoredTranscripts(chatId),
+  )
   const [briefings, setBriefings] = useState<CoordinatorBriefingItem[]>([])
   const [voiceState, setVoiceState] = useState<CoordinatorVoiceState>('idle')
   const [connected, setConnected] = useState(false)
@@ -133,7 +130,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
   const levelStore = useMemo(() => createLevelStore(), [])
   const transportRef = useRef<CoordinatorTransport | null>(null)
   const transportEchoesText = useRef(false)
-  const transcriptsRef = useRef<CoordinatorTranscriptItem[]>([])
+  const transcriptsRef = useRef<CoordinatorTranscriptItem[]>(transcripts)
   const chatIdRef = useRef(chatId)
   const personasRef = useRef(personas)
   const deliveryRef = useRef(delivery)
@@ -204,6 +201,17 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     if (open) void refreshSettings()
   }, [open, refreshSettings])
 
+  // Keep the last few turns across remounts and chat switches.
+  useEffect(() => {
+    const restored = loadStoredTranscripts(chatId)
+    setTranscripts(restored)
+    transcriptsRef.current = restored
+  }, [chatId])
+
+  useEffect(() => {
+    saveStoredTranscripts(chatId, transcripts)
+  }, [chatId, transcripts])
+
   // --- call ------------------------------------------------------------------
 
   const teardown = useCallback(() => {
@@ -216,7 +224,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     setVoiceState('idle')
   }, [levelStore])
 
-  // The microphone must never outlive the Coordinator.
+  // The microphone must never outlive Headmaid.
   useEffect(
     () => () => {
       const transport = transportRef.current
@@ -313,7 +321,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
       await applyChatActions(res.actions, toolDeps)
       if (res.reply) addLocal('assistant', res.reply, 'text')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The Coordinator could not answer.')
+      setError(err instanceof Error ? err.message : 'Headmaid could not answer.')
     } finally {
       setSending(false)
     }
@@ -350,7 +358,8 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
       setError('')
       const transport = transportRef.current
       if (transport) {
-        // A live call speaks it in its own voice and keeps the thread coherent.
+        // Live / stitched engines put the announcement into the call context and speak it.
+        // Server-side recent briefings also cover typed follow-ups after the fact.
         transport.injectBriefingNotice(briefing.spoken_text)
         void markPlayed(briefing)
         return
@@ -368,7 +377,9 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         speechRef.current = handle
         setPlaying(briefing.id, briefing.persona_name)
         await handle.done
-        if (speechRef.current === handle) void markPlayed(briefing)
+        if (speechRef.current === handle) {
+          void markPlayed(briefing)
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'The briefing could not be played. Read it instead.')
       } finally {
@@ -406,6 +417,19 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     callbacksRef.current.onOpsChanged()
   }, [])
 
+  const dismissAllBriefings = useCallback(async () => {
+    speechRef.current?.cancel()
+    speechRef.current = null
+    setPlaying(null)
+    setBriefings([])
+    try {
+      await dismissAllCoordinatorBriefings(chatIdRef.current)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The briefings could not be dismissed.')
+    }
+    callbacksRef.current.onOpsChanged()
+  }, [setPlaying])
+
   const openPersona = useCallback(
     (briefing: CoordinatorBriefingItem) => {
       onSwitchPersona(briefing.persona_id, briefing.session_id)
@@ -434,8 +458,8 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         for (const briefing of fresh) {
           const live = transportRef.current
           if (deliveryRef.current === 'auto_speak' && live) {
-            live.injectBriefingNotice(briefing.spoken_text)
-            void markPlayed(briefing)
+            // Live call: speak into the call context without adding a tray chat message.
+            await playBriefingRef.current(briefing)
           } else if (deliveryRef.current === 'auto_speak' && audioRunning()) {
             await playBriefingRef.current(briefing)
           } else {
@@ -520,6 +544,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
           onOpenPersona={openPersona}
           onDismissBriefing={(b) => void dismissBriefing(b)}
           onMarkAllPlayed={() => void markAllPlayed()}
+          onDismissAllBriefings={() => void dismissAllBriefings()}
           onOpenSettings={onOpenSettings}
           onClose={onClose}
         />

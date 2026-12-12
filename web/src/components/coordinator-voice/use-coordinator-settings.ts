@@ -20,7 +20,7 @@ export const ENGINE_OPTIONS: Array<{ id: CoordinatorEngine; label: string; provi
 ]
 
 export const TTS_SOURCE_OPTIONS: Array<{ id: CoordinatorVoiceSettings['tts_source']; label: string }> = [
-  { id: 'match', label: 'Match the Coordinator provider' },
+  { id: 'match', label: 'Match Headmaid provider' },
   { id: 'gemini', label: 'Google Gemini voice' },
   { id: 'openai', label: 'OpenAI voice' },
   { id: 'local_openai', label: 'Local OpenAI-compatible server' },
@@ -278,7 +278,7 @@ export function useCoordinatorSettings(api: Api, active = true): CoordinatorSett
         }
         await saveCoordinatorSettings(patch)
         await reload()
-        setNotice(next.enabled ? 'Saved. The Coordinator is on.' : 'Saved. The Coordinator is off.')
+        setNotice(next.enabled ? 'Saved. Headmaid is on.' : 'Saved. Headmaid is off.')
         return true
       } catch (err) {
         // A failed write keeps the draft, including the model choice.

@@ -550,6 +550,7 @@ async fn process_webhook(state: &WhatsAppState, payload: WebhookPayload) -> anyh
                 let to_phone = message.from.clone();
                 let queue_run_id = uuid::Uuid::new_v4().to_string();
                 let queue_label = text.chars().take(120).collect::<String>();
+                let task_prompt = text.clone();
                 let on_hard_abort = Some(crate::queue_abort::make_deliver_hard_abort_hook(
                     app_state.db.clone(),
                     app_state.telegram_bots.clone(),
@@ -647,6 +648,21 @@ async fn process_webhook(state: &WhatsAppState, payload: WebhookPayload) -> anyh
                                         return;
                                     }
                                 };
+
+                                if !crate::background_jobs::is_background_handoff_response(
+                                    &agent_out.response,
+                                ) {
+                                    crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+                                        app_state.clone(),
+                                        chat_id,
+                                        persona_id,
+                                        None,
+                                        None,
+                                        task_prompt,
+                                        agent_out.response.clone(),
+                                        false,
+                                    );
+                                }
 
                                 send_whatsapp_message(
                                     &http_client,

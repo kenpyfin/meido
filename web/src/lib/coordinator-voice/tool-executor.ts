@@ -80,7 +80,7 @@ async function dispatchToPersona(
         persona_id: personaId,
         session_id: sessionId ?? undefined,
         message: task,
-        sender_name: 'Coordinator',
+        sender_name: 'Headmaid',
         coordinator_dispatched: true,
       }),
     })

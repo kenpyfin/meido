@@ -117,23 +117,23 @@ afterEach(async () => {
   container.remove()
 })
 
-describe('SetupWizardDialog Coordinator step', () => {
-  it('adds the Coordinator step after System LLM and counts eight steps', async () => {
+describe('SetupWizardDialog Headmaid step', () => {
+  it('adds Headmaid step after System LLM and counts eight steps', async () => {
     await mount()
     expect(heading()).toContain('Step 1 of 8: Workspace')
     await reachCoordinatorStep()
-    expect(heading()).toContain('Step 5 of 8: Coordinator')
+    expect(heading()).toContain('Step 5 of 8: Headmaid')
     expect(container.textContent).toContain('It stays off unless you turn it on.')
     expect(apiMocks.fetchCoordinatorSettings).toHaveBeenCalledTimes(1)
   })
 
-  it('does not load Coordinator settings before its step', async () => {
+  it('does not load Headmaid settings before its step', async () => {
     await mount()
     await pressContinue()
     expect(apiMocks.fetchCoordinatorSettings).not.toHaveBeenCalled()
   })
 
-  it('leaves the Coordinator off and moves on without writing anything', async () => {
+  it('leaves Headmaid off and moves on without writing anything', async () => {
     await mount()
     await reachCoordinatorStep()
     await pressContinue()
@@ -144,9 +144,9 @@ describe('SetupWizardDialog Coordinator step', () => {
   it('blocks Continue until a missing key is pasted, then saves key and settings', async () => {
     await mount()
     await reachCoordinatorStep()
-    await act(async () => (container.querySelector('[aria-label="Enable Meido Coordinator"]') as HTMLInputElement).click())
+    await act(async () => (container.querySelector('[aria-label="Enable Headmaid"]') as HTMLInputElement).click())
     await pressContinue()
-    expect(heading()).toContain('Coordinator')
+    expect(heading()).toContain('Headmaid')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Paste a Google (Gemini) API key')
     expect(apiMocks.saveCoordinatorSettings).not.toHaveBeenCalled()
 
@@ -174,7 +174,7 @@ describe('SetupWizardDialog Coordinator step', () => {
     )
     await mount()
     await reachCoordinatorStep()
-    const toggle = container.querySelector('[aria-label="Enable Meido Coordinator"]') as HTMLInputElement
+    const toggle = container.querySelector('[aria-label="Enable Headmaid"]') as HTMLInputElement
     expect(toggle.checked).toBe(true)
     await act(async () => toggle.click())
     await pressContinue()

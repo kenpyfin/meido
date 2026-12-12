@@ -323,7 +323,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         <p className="min-h-0 flex-1 text-sm text-[color:var(--mc-text-muted)]">
           {mode === 'groups'
             ? 'Groups open in the main pane. Personas stay available when you switch back.'
-            : 'The Coordinator board and daily brief open in the main pane.'}
+            : 'Board and daily brief open in the main pane.'}
         </p>
       )}
 

@@ -64,6 +64,10 @@ pub(crate) fn routes() -> Router<WebState> {
             post(read_all_briefings),
         )
         .route(
+            "/api/coordinator/briefings/dismiss-all",
+            post(dismiss_all_briefings),
+        )
+        .route(
             "/api/coordinator/briefings/:id/status",
             post(set_briefing_status),
         )
@@ -551,6 +555,20 @@ async fn read_all_briefings(
     Ok(Json(json!({ "ok": true, "cleared": cleared })))
 }
 
+async fn dismiss_all_briefings(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Query(query): Query<AuthOnlyQuery>,
+) -> ApiResult {
+    let chat_id = chat(&headers, &state, query.chat_id).await?;
+    let dismissed = call_blocking(state.app_state.db.clone(), move |db| {
+        db.dismiss_all_coordinator_briefings(chat_id)
+    })
+    .await
+    .map_err(internal)?;
+    Ok(Json(json!({ "ok": true, "dismissed": dismissed })))
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI Realtime (browser WebRTC; the server only brokers the SDP and the session)
 // ---------------------------------------------------------------------------
@@ -727,8 +745,14 @@ async fn gemini_ws(
         pending.resume_handle.as_deref(),
     )
     .to_string();
+    // Seed prior turns after setup when this is a fresh call (not a Gemini resume).
+    let history_seed = if pending.resume_handle.is_some() {
+        None
+    } else {
+        vc::build_gemini_history_seed(&pending.history).map(|v| v.to_string())
+    };
     Ok(ws
-        .on_upgrade(move |socket| gemini_bridge(socket, key, setup, guard))
+        .on_upgrade(move |socket| gemini_bridge(socket, key, setup, history_seed, guard))
         .into_response())
 }
 
@@ -760,7 +784,13 @@ async fn send_error_frame(
         .await;
 }
 
-async fn gemini_bridge(socket: WebSocket, key: String, setup: String, _guard: ActiveWsGuard) {
+async fn gemini_bridge(
+    socket: WebSocket,
+    key: String,
+    setup: String,
+    mut history_seed: Option<String>,
+    _guard: ActiveWsGuard,
+) {
     let (mut client_tx, mut client_rx) = socket.split();
     // The key rides in the URL as Gemini requires. Never log this URL or the connect error.
     let url = format!("{GEMINI_WS_URL}?key={key}");
@@ -783,6 +813,48 @@ async fn gemini_bridge(socket: WebSocket, key: String, setup: String, _guard: Ac
         send_error_frame(&mut client_tx, "Gemini Live closed during setup.").await;
         let _ = client_tx.close().await;
         return;
+    }
+    // Wait for setupComplete, then seed prior Headmaid turns as real conversation items.
+    let mut seeded = history_seed.is_none();
+    let setup_deadline = tokio::time::Instant::now() + Duration::from_secs(UPSTREAM_TIMEOUT_SECS);
+    while !seeded {
+        let remaining = setup_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            warn!("gemini live setupComplete timed out; continuing without history seed");
+            break;
+        }
+        let frame = match tokio::time::timeout(remaining, up_rx.next()).await {
+            Ok(Some(Ok(TgMsg::Text(text)))) => text.as_str().to_string(),
+            Ok(Some(Ok(TgMsg::Binary(bytes)))) => match String::from_utf8(bytes.to_vec()) {
+                Ok(text) => text,
+                Err(_) => continue,
+            },
+            Ok(Some(Ok(TgMsg::Close(_)))) | Ok(Some(Err(_))) | Ok(None) => {
+                send_error_frame(&mut client_tx, "Gemini Live closed during setup.").await;
+                let _ = client_tx.close().await;
+                return;
+            }
+            Ok(Some(Ok(_))) => continue,
+            Err(_) => {
+                warn!("gemini live setupComplete timed out; continuing without history seed");
+                break;
+            }
+        };
+        if client_tx.send(AxMsg::Text(frame.clone())).await.is_err() {
+            let _ = client_tx.close().await;
+            return;
+        }
+        if frame.contains("setupComplete") {
+            if let Some(seed) = history_seed.take() {
+                if up_tx.send(TgMsg::Text(seed.into())).await.is_err() {
+                    send_error_frame(&mut client_tx, "Gemini Live closed while seeding history.")
+                        .await;
+                    let _ = client_tx.close().await;
+                    return;
+                }
+            }
+            seeded = true;
+        }
     }
     info!("gemini live bridge open");
     loop {

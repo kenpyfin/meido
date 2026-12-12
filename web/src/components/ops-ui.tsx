@@ -103,7 +103,7 @@ export type MobileOpsSheetProps = {
   onOpenQueue: () => void
   onOpenInbox: () => void
   inboxBadgeCount?: number
-  /** A row appears only when the Coordinator is on. */
+  /** A row appears only when Headmaid is on. */
   coordinatorEnabled?: boolean
   coordinatorBadgeCount?: number
   onOpenCoordinator?: () => void
@@ -242,7 +242,7 @@ export function MobileOpsSheet({
           {coordinatorEnabled && onOpenCoordinator ? (
             <OpsRow
               icon={<IconCoordinator className="size-5 shrink-0" />}
-              label="Coordinator"
+              label="Headmaid"
               badge={coordinatorBadgeCount}
               onClick={pick(onOpenCoordinator)}
             />

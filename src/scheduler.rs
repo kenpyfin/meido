@@ -562,6 +562,40 @@ async fn maybe_store_scheduled_transcript(
     }
 }
 
+/// Ask Headmaid to call out a finished schedule the same way she briefs a persona reply.
+/// No-op while she is off. Handoff acks are skipped; the background job briefs on true completion.
+fn maybe_brief_scheduled_result(
+    state: &Arc<AppState>,
+    task_id: i64,
+    chat_id: i64,
+    persona_id: i64,
+    prompt: &str,
+    result: &str,
+    run_id: Option<i64>,
+) {
+    let reply = result.trim();
+    if reply.is_empty() {
+        return;
+    }
+    if is_background_handoff_response(reply) {
+        return;
+    }
+    let task_prompt = format!("Scheduled task #{task_id}: {}", prompt.trim());
+    let run_key = run_id
+        .map(|id| format!("scheduled_run:{id}"))
+        .unwrap_or_else(|| format!("scheduled:{task_id}"));
+    crate::collab::voice_coordinator::maybe_spawn_turn_briefing(
+        state.clone(),
+        chat_id,
+        persona_id,
+        None,
+        Some(run_key),
+        task_prompt,
+        reply.to_string(),
+        true,
+    );
+}
+
 /// Agent run, deliver, finalize, log. Dropping the outer `timeout` future does not necessarily
 /// kill child OS processes started by tools (e.g. bash); it only bounds async work.
 async fn run_scheduled_agent_and_finalize(
@@ -656,6 +690,7 @@ async fn run_scheduled_agent_and_finalize(
             &body,
         )
         .await;
+        maybe_brief_scheduled_result(&state, task_id, chat_id, persona_id, &prompt, &body, run_id);
         return;
     }
 
@@ -766,18 +801,22 @@ async fn run_scheduled_agent_and_finalize(
                 &err_text,
             )
             .await;
+            maybe_brief_scheduled_result(
+                &state, task_id, chat_id, persona_id, &prompt, &err_text, run_id,
+            );
             (false, Some(format!("Timed out after {task_timeout_secs}s")))
         }
         Ok(Ok(agent_out)) => {
             drop(evt_tx);
             let _ = hb_forward.await;
+            let handed_off = is_background_handoff_response(&agent_out.response);
             let mut response_text = if agent_out.response.trim().is_empty() {
                 format!("Scheduled task #{} completed.", task_id)
             } else {
                 agent_out.response
             };
 
-            if is_background_handoff_response(&response_text) {
+            if handed_off {
                 response_text = match try_enqueue_background_handoff(
                     state.clone(),
                     chat_id,
@@ -827,6 +866,18 @@ async fn run_scheduled_agent_and_finalize(
                 &response_text,
             )
             .await;
+            // Interim handoff acks are not results. The background job briefs when it finishes.
+            if !handed_off {
+                maybe_brief_scheduled_result(
+                    &state,
+                    task_id,
+                    chat_id,
+                    persona_id,
+                    &prompt,
+                    &response_text,
+                    run_id,
+                );
+            }
             let _ = hb_tx.send(HeartbeatSignal::Finished(format!(
                 "scheduled task #{} completed",
                 task_id
@@ -880,6 +931,9 @@ async fn run_scheduled_agent_and_finalize(
                 &err_text,
             )
             .await;
+            maybe_brief_scheduled_result(
+                &state, task_id, chat_id, persona_id, &prompt, &err_text, run_id,
+            );
             (false, Some(format!("Error: {}", redacted_error_internal)))
         }
     };

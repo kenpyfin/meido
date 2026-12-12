@@ -16,7 +16,7 @@ const STEPS = [
   'Web access',
   'Vault',
   'System LLM',
-  'Coordinator',
+  'Headmaid',
   'Cursor',
   'MemPalace and Steel',
   'Finish',
@@ -45,8 +45,8 @@ export function SetupWizardDialog({
   const [message, setMessage] = useState('')
   const [systemModels, setSystemModels] = useState<string[]>([])
   const stepName: StepName = STEPS[step]
-  // Loads only while the Coordinator step is on screen, so earlier steps make no extra request.
-  const coordinator = useCoordinatorSettings(api, open && stepName === 'Coordinator')
+  // Loads only while Headmaid step is on screen, so earlier steps make no extra request.
+  const coordinator = useCoordinatorSettings(api, open && stepName === 'Headmaid')
 
   useEffect(() => {
     if (!open) return
@@ -125,7 +125,7 @@ export function SetupWizardDialog({
     const draft = coordinator.draft
     const server = coordinator.server
     if (!draft || !server) {
-      setError('Coordinator settings did not load. Go back and return to this step.')
+      setError('Headmaid settings did not load. Go back and return to this step.')
       return false
     }
     setError('')
@@ -152,8 +152,8 @@ export function SetupWizardDialog({
       'Web access': ['WEB_HOST', 'WEB_PORT', 'WEB_AUTH_TOKEN'],
       Vault: ['VAULT_ORIGIN_VAULT_PATH', 'VAULT_VECTOR_DB_PATH', 'VAULT_VECTOR_DB_COLLECTION', 'VAULT_PRINCIPLES_PATH', 'VAULT_EMBEDDING_SERVER_URL', 'VAULT_ORIGIN_VAULT_REPO'],
       'System LLM': ['SYSTEM_LLM_PROVIDER', 'SYSTEM_LLM_MODEL', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY'],
-      // The Coordinator saves through /api/connections and /api/coordinator/voice/settings.
-      Coordinator: [],
+      // Headmaid saves through /api/connections and /api/coordinator/voice/settings.
+      Headmaid: [],
       Cursor: ['CURSOR_API_KEY'],
       'MemPalace and Steel': ['TAVILY_API_KEY', 'SEARXNG_URL'],
       Finish: [],
@@ -170,7 +170,7 @@ export function SetupWizardDialog({
       const ok = await save(keysByStep[stepName])
       if (!ok) return
     }
-    if (stepName === 'Coordinator') {
+    if (stepName === 'Headmaid') {
       const ok = await finishCoordinatorStep()
       if (!ok) return
     }
@@ -262,21 +262,21 @@ export function SetupWizardDialog({
             <Field label="DeepSeek key" secret value={drafts.DEEPSEEK_API_KEY ?? ''} onChange={(value) => setField('DEEPSEEK_API_KEY', value)} />
           </div>
         ) : null}
-        {stepName === 'Coordinator' ? (
+        {stepName === 'Headmaid' ? (
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              Optional. The Coordinator is a fast voice and text assistant that knows every persona. Ask it a question, or give it a task and it sends the task to the right persona, then briefs you when the persona finishes. It stays off unless you turn it on.
+              Optional. Headmaid is a fast voice and text assistant that knows every persona. Ask it a question, or give it a task and it sends the task to the right persona, then briefs you when the persona finishes. It stays off unless you turn it on.
             </p>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-sm font-medium">Enable Meido Coordinator</span>
+              <span className="text-sm font-medium">Enable Headmaid</span>
               <Switch
-                aria-label="Enable Meido Coordinator"
+                aria-label="Enable Headmaid"
                 checked={coordinator.draft?.enabled ?? false}
                 disabled={coordinator.loading || coordinator.busy || coordinator.draft == null}
                 onCheckedChange={(checked) => coordinator.update({ enabled: checked })}
               />
             </div>
-            {coordinator.loading ? <p className="text-xs text-muted-foreground">Loading Coordinator settings…</p> : null}
+            {coordinator.loading ? <p className="text-xs text-muted-foreground">Loading Headmaid settings…</p> : null}
             {coordinator.draft?.enabled ? <CoordinatorModelFields api={api} controller={coordinator} /> : null}
             {coordinator.error ? <p role="alert" className="text-xs text-destructive">{coordinator.error}</p> : null}
           </div>
@@ -321,7 +321,7 @@ export function SetupWizardDialog({
         ) : null}
         {stepName === 'Finish' ? (
           <div className="space-y-2 text-sm">
-            <p>Workspace, vault, and system LLM values are in .env. The Coordinator needs no restart. Restart Meido when the banner says a restart is required.</p>
+            <p>Workspace, vault, and system LLM values are in .env. Headmaid needs no restart. Restart Meido when the banner says a restart is required.</p>
             <Button type="button" size="sm" disabled={restartBusy} onClick={onRestart}>Restart Meido</Button>
           </div>
         ) : null}

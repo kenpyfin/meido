@@ -1,5 +1,5 @@
 /**
- * Where the floating Coordinator mascot sits. Pure helpers, so the geometry is testable
+ * Where the floating Headmaid mascot sits. Pure helpers, so the geometry is testable
  * without a DOM. The stored value is a ratio of the free range, which keeps her on screen
  * when the window is resized or the page opens on a smaller display.
  */

@@ -5,10 +5,12 @@
 
 import { api } from '../../api/client'
 import { openMicrophone, stopStream } from './audio-unlock'
+import { HISTORY_TURNS } from './transcript-history'
 import { executeCoordinatorTool } from './tool-executor'
 import type {
   CoordinatorTransport,
   CoordinatorTransportEvents,
+  CoordinatorTurn,
   CoordinatorVoiceState,
   ToolExecutorDeps,
   TransportOptions,
@@ -268,12 +270,41 @@ export class OpenAiWebRtcTransport implements CoordinatorTransport {
       )
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp_answer })
       await opened
+      this.seedHistory(this.options.getHistory())
       this.handler.markOpen()
     } catch (err) {
       this.disconnect()
       const message = err instanceof Error ? err.message : 'The live call could not start.'
       events.onError(message)
       throw err instanceof Error ? err : new Error(message)
+    }
+  }
+
+  /** Replay recent Headmaid turns into the live session without triggering a reply. */
+  private seedHistory(turns: CoordinatorTurn[]): void {
+    const keep = turns.slice(-HISTORY_TURNS)
+    for (const turn of keep) {
+      const text = turn.text.trim()
+      if (!text) continue
+      if (turn.role === 'user') {
+        this.sendEvent({
+          type: 'conversation.item.create',
+          item: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text }],
+          },
+        })
+      } else if (turn.role === 'assistant') {
+        this.sendEvent({
+          type: 'conversation.item.create',
+          item: {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text }],
+          },
+        })
+      }
     }
   }
 
