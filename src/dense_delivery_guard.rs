@@ -1131,6 +1131,7 @@ mod tests {
             local_delegate_model: None,
             local_delegate_tools_ok: None,
             user_message_rewrite_enabled: false,
+            antigravity_model: None,
         }
     }
 

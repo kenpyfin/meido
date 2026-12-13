@@ -163,12 +163,31 @@ pub async fn run_app(
             crate::gemini_adk::AdkTopologyProfile::default_profile()
         }),
     ));
+    let antigravity_settings = Arc::new(std::sync::RwLock::new(
+        crate::antigravity::config::load_from_db(&db, &config).unwrap_or_else(|e| {
+            warn!("Failed to load Antigravity settings from DB: {e}");
+            crate::antigravity::AntigravitySettings::from_env(&config)
+        }),
+    ));
+    let antigravity_oauth = {
+        let (client_id, client_secret) = antigravity_settings
+            .read()
+            .map(|s| (s.oauth_client_id.clone(), s.oauth_client_secret.clone()))
+            .unwrap_or_else(|_| {
+                let s = crate::antigravity::AntigravitySettings::from_env(&config);
+                (s.oauth_client_id, s.oauth_client_secret)
+            });
+        crate::antigravity::AntigravityOAuth::new(&config, client_id, client_secret)
+    };
     let cursor_sidecar =
         crate::cursor_sdk_sidecar::bootstrap(&config, &db, cursor_settings.clone()).await;
     let steel_browser = crate::steel_browser_sidecar::bootstrap(&config).await;
     let app_state_slot: Arc<std::sync::OnceLock<Arc<AppState>>> =
         Arc::new(std::sync::OnceLock::new());
     let env_redactor = Arc::new(EnvSecretRedactor::discover(&config));
+    antigravity_oauth
+        .register_secrets(env_redactor.as_ref())
+        .await;
     let mut tools = ToolRegistry::new(
         &config,
         tool_bot,
@@ -295,6 +314,8 @@ pub async fn run_app(
         cursor_settings,
         gemini_adk_settings,
         gemini_adk_profile,
+        antigravity_settings,
+        antigravity_oauth,
         cursor_sidecar,
         steel_browser,
         telegram_bots: Arc::new(telegram_bots_map),

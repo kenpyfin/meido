@@ -417,7 +417,18 @@ export function usePersonaSession({
   )
 
   const onCreatePersona = useCallback(
-    async (input: { name: string; engine: EngineId; llm_provider?: string; llm_model?: string; llm_base_url?: string; local_base_url?: string; local_model?: string; cursor_sdk_model?: string; gemini_default_model?: string }) => {
+    async (input: {
+      name: string
+      engine: EngineId
+      llm_provider?: string
+      llm_model?: string
+      llm_base_url?: string
+      local_base_url?: string
+      local_model?: string
+      cursor_sdk_model?: string
+      gemini_default_model?: string
+      antigravity_model?: string
+    }) => {
       if (chatId == null) return
       const trimmed = input.name.trim()
       if (!trimmed) throw new Error('Persona name cannot be empty')
@@ -434,6 +445,7 @@ export function usePersonaSession({
           local_model: input.local_model,
           cursor_sdk_model: input.cursor_sdk_model,
           gemini_default_model: input.gemini_default_model,
+          antigravity_model: input.antigravity_model,
         }),
       })
       await loadPersonas(chatId)

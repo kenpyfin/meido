@@ -143,6 +143,7 @@ fn build_report() -> DoctorReport {
     check_mcp_dependencies(&mut report);
     check_cursor_mcp_bridge(&mut report);
     check_gemini_adk(&mut report);
+    check_antigravity(&mut report);
     check_mempalace(&mut report);
 
     report
@@ -214,6 +215,92 @@ fn check_mempalace(report: &mut DoctorReport) {
         ),
         None,
     );
+}
+
+fn check_antigravity(report: &mut DoctorReport) {
+    let Ok(config) = Config::load() else {
+        return;
+    };
+    let runtime_dir_str = config.runtime_data_dir();
+    let engine = crate::db::Database::new(&runtime_dir_str)
+        .ok()
+        .and_then(|db| {
+            crate::runtime_toggles::RuntimeToggles::agent_engine_from_app_settings(&db).ok()
+        })
+        .flatten()
+        .unwrap_or_else(|| {
+            crate::runtime_toggles::AgentEngine::parse(
+                &std::env::var("AGENT_ENGINE").unwrap_or_default(),
+            )
+        });
+    if engine != crate::runtime_toggles::AgentEngine::Antigravity {
+        return;
+    }
+    let path = crate::antigravity::AntigravityOAuth::credentials_path(&runtime_dir_str);
+    if path.is_file() {
+        match std::fs::read_to_string(&path) {
+            Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(v) => {
+                    let has_refresh = v
+                        .get("refresh_token")
+                        .and_then(|t| t.as_str())
+                        .is_some_and(|s| !s.trim().is_empty());
+                    let project = v
+                        .get("project_id")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if has_refresh && !project.is_empty() {
+                        report.push(
+                            "antigravity.oauth",
+                            "Antigravity OAuth",
+                            CheckStatus::Pass,
+                            format!("OAuth credentials present (project={project})"),
+                            None,
+                        );
+                    } else {
+                        report.push(
+                            "antigravity.oauth",
+                            "Antigravity OAuth",
+                            CheckStatus::Warn,
+                            "Credentials file exists but refresh_token or project_id is missing"
+                                .to_string(),
+                            Some(
+                                "Reconnect Antigravity under Persona → Engine → Antigravity."
+                                    .to_string(),
+                            ),
+                        );
+                    }
+                }
+                Err(e) => {
+                    report.push(
+                        "antigravity.oauth",
+                        "Antigravity OAuth",
+                        CheckStatus::Warn,
+                        format!("Credentials file is not valid JSON: {e}"),
+                        Some("Disconnect and sign in again under Persona → Engine.".to_string()),
+                    );
+                }
+            },
+            Err(e) => {
+                report.push(
+                    "antigravity.oauth",
+                    "Antigravity OAuth",
+                    CheckStatus::Warn,
+                    format!("Could not read Antigravity credentials: {e}"),
+                    None,
+                );
+            }
+        }
+    } else {
+        report.push(
+            "antigravity.oauth",
+            "Antigravity OAuth",
+            CheckStatus::Warn,
+            "AGENT_ENGINE=antigravity but OAuth is not connected".to_string(),
+            Some("Sign in under Persona → Engine → Antigravity.".to_string()),
+        );
+    }
 }
 
 fn check_gemini_adk(report: &mut DoctorReport) {

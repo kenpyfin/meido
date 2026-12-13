@@ -17,6 +17,7 @@ const AGENT_ENGINE_CLASSIC: u8 = 0;
 const AGENT_ENGINE_CURSOR: u8 = 2;
 const AGENT_ENGINE_CLASSIC_COST_ROUTING: u8 = 3;
 const AGENT_ENGINE_GEMINI_ADK: u8 = 4;
+const AGENT_ENGINE_ANTIGRAVITY: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentEngine {
@@ -27,6 +28,8 @@ pub enum AgentEngine {
     /// Native in-process Gemini multi-agent (ADK-style) engine.
     GeminiAdk,
     Cursor,
+    /// Native Cloud Code Assist harness using Antigravity OAuth quota.
+    Antigravity,
 }
 
 impl AgentEngine {
@@ -36,6 +39,7 @@ impl AgentEngine {
             Self::ClassicCostRouting => "classic_cost_routing",
             Self::GeminiAdk => "gemini_adk",
             Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -45,6 +49,7 @@ impl AgentEngine {
             "deterministic" | "pipeline" => Self::Classic,
             "gemini_adk" | "adk" | "gemini-adk" => Self::GeminiAdk,
             "cursor" | "cursor_sdk" | "cursor-sdk" => Self::Cursor,
+            "antigravity" | "anti-gravity" | "cloudcode" | "cloud_code" => Self::Antigravity,
             "classic_cost_routing" | "classic_routed" | "cost_routing" => Self::ClassicCostRouting,
             _ => Self::Classic,
         }
@@ -63,6 +68,7 @@ impl AgentEngine {
             "deterministic" | "pipeline" => Some(Self::Classic),
             "gemini_adk" | "adk" | "gemini-adk" => Some(Self::GeminiAdk),
             "cursor" | "cursor_sdk" | "cursor-sdk" => Some(Self::Cursor),
+            "antigravity" | "anti-gravity" | "cloudcode" | "cloud_code" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -72,6 +78,7 @@ impl AgentEngine {
             AGENT_ENGINE_CURSOR => Self::Cursor,
             AGENT_ENGINE_CLASSIC_COST_ROUTING => Self::ClassicCostRouting,
             AGENT_ENGINE_GEMINI_ADK => Self::GeminiAdk,
+            AGENT_ENGINE_ANTIGRAVITY => Self::Antigravity,
             // 0 (Classic) and former Deterministic (1) both map to Classic.
             _ => Self::Classic,
         }
@@ -83,6 +90,7 @@ impl AgentEngine {
             Self::Cursor => AGENT_ENGINE_CURSOR,
             Self::ClassicCostRouting => AGENT_ENGINE_CLASSIC_COST_ROUTING,
             Self::GeminiAdk => AGENT_ENGINE_GEMINI_ADK,
+            Self::Antigravity => AGENT_ENGINE_ANTIGRAVITY,
         }
     }
 
@@ -359,12 +367,22 @@ mod tests {
         assert_eq!(AgentEngine::parse("gemini_adk"), AgentEngine::GeminiAdk);
         assert_eq!(AgentEngine::parse("adk"), AgentEngine::GeminiAdk);
         assert_eq!(AgentEngine::parse("cursor"), AgentEngine::Cursor);
+        assert_eq!(AgentEngine::parse("antigravity"), AgentEngine::Antigravity);
         assert_eq!(AgentEngine::parse("classic"), AgentEngine::Classic);
         assert_eq!(
             AgentEngine::parse("classic_cost_routing"),
             AgentEngine::ClassicCostRouting
         );
         assert_eq!(AgentEngine::parse(""), AgentEngine::Classic);
+        assert_eq!(
+            AgentEngine::from_u8(AGENT_ENGINE_ANTIGRAVITY),
+            AgentEngine::Antigravity
+        );
+        assert_eq!(AgentEngine::Antigravity.to_u8(), AGENT_ENGINE_ANTIGRAVITY);
+        assert_eq!(
+            AgentEngine::parse_override("antigravity"),
+            Some(AgentEngine::Antigravity)
+        );
     }
 
     #[test]
@@ -384,6 +402,10 @@ mod tests {
         assert_eq!(
             resolve_run_agent_engine(Some("gemini_adk"), AgentEngine::Classic),
             AgentEngine::GeminiAdk
+        );
+        assert_eq!(
+            resolve_run_agent_engine(Some("antigravity"), AgentEngine::Classic),
+            AgentEngine::Antigravity
         );
         assert_eq!(
             resolve_run_agent_engine(Some("not-an-engine"), AgentEngine::Cursor),

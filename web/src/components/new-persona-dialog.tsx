@@ -24,6 +24,7 @@ export type PersonaCreateInput = {
   local_model?: string
   cursor_sdk_model?: string
   gemini_default_model?: string
+  antigravity_model?: string
 }
 
 type Props = {
@@ -44,6 +45,10 @@ export function NewPersonaDialog({ open, onOpenChange, existingNames, onCreate }
   const [localModel, setLocalModel] = useState('')
   const [cursorModel, setCursorModel] = useState('')
   const [geminiModel, setGeminiModel] = useState('')
+  const [antigravityModel, setAntigravityModel] = useState('')
+  const [antigravityModels, setAntigravityModels] = useState<{ id: string; display_name?: string }[]>(
+    [],
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -58,7 +63,23 @@ export function NewPersonaDialog({ open, onOpenChange, existingNames, onCreate }
       setLocalModel('')
       setCursorModel('')
       setGeminiModel('')
+      setAntigravityModel('')
       setError('')
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void api<{ models?: { id: string; display_name?: string }[] }>('/api/antigravity-engine/models')
+      .then((res) => {
+        if (!cancelled) setAntigravityModels(res.models ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setAntigravityModels([])
+      })
+    return () => {
+      cancelled = true
     }
   }, [open])
 
@@ -76,10 +97,13 @@ export function NewPersonaDialog({ open, onOpenChange, existingNames, onCreate }
       ? cursorModel.trim().length > 0
       : engine === 'gemini_adk'
         ? geminiModel.trim().length > 0
-        : provider.trim().length > 0 &&
-          model.trim().length > 0 &&
-          (!localProvider || baseUrl.trim().length > 0) &&
-          (engine !== 'classic_cost_routing' || (localUrl.trim().length > 0 && localModel.trim().length > 0))
+        : engine === 'antigravity'
+          ? antigravityModel.trim().length > 0
+          : provider.trim().length > 0 &&
+            model.trim().length > 0 &&
+            (!localProvider || baseUrl.trim().length > 0) &&
+            (engine !== 'classic_cost_routing' ||
+              (localUrl.trim().length > 0 && localModel.trim().length > 0))
   const canCreate = trimmed.length > 0 && !validationError && modelReady && !busy
 
   const submit = async () => {
@@ -97,6 +121,7 @@ export function NewPersonaDialog({ open, onOpenChange, existingNames, onCreate }
         local_model: engine === 'classic_cost_routing' ? localModel.trim() : undefined,
         cursor_sdk_model: engine === 'cursor' ? cursorModel.trim() : undefined,
         gemini_default_model: engine === 'gemini_adk' ? geminiModel.trim() : undefined,
+        antigravity_model: engine === 'antigravity' ? antigravityModel.trim() : undefined,
       })
       onOpenChange(false)
     } catch (e) {
@@ -186,6 +211,30 @@ export function NewPersonaDialog({ open, onOpenChange, existingNames, onCreate }
               lockProvider="google"
               fillWhenEmpty
             />
+          ) : null}
+          {engine === 'antigravity' ? (
+            <div className="mt-2 flex flex-col gap-1.5">
+              <label className="text-xs text-muted-foreground" htmlFor="new-persona-antigravity-model">
+                Antigravity model
+              </label>
+              <select
+                id="new-persona-antigravity-model"
+                className="mc-input h-9 rounded-md border border-[color:var(--mc-border-soft)] bg-transparent px-2 text-sm"
+                value={antigravityModel}
+                disabled={busy}
+                onChange={(e) => setAntigravityModel(e.target.value)}
+              >
+                <option value="">Choose a model</option>
+                {antigravityModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.display_name || m.id}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Sign in under Persona → Engine after creating this persona.
+              </p>
+            </div>
           ) : null}
           {!modelReady && trimmed ? (
             <p className="text-xs text-muted-foreground">Create stays off until you pick a model from the list.</p>

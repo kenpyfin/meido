@@ -69,6 +69,8 @@ function engineBadgeClass(engine: string): string {
   switch (key) {
     case 'cursor':
       return 'border-[color:var(--mc-accent-primary)]/35 bg-[color:var(--mc-accent-primary)]/10 text-[color:var(--mc-accent-primary)]'
+    case 'antigravity':
+      return 'border-[color:var(--mc-accent-brass)]/40 bg-[color:var(--mc-accent-brass)]/10 text-[color:var(--mc-accent-brass)]'
     case 'classic':
       return 'border-[color:var(--mc-accent-secondary)]/35 bg-[color:var(--mc-accent-secondary)]/10 text-[color:var(--mc-text-secondary)]'
     default:

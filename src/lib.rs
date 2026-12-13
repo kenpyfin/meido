@@ -2,6 +2,7 @@ pub mod agent;
 pub mod agent_history;
 pub mod agent_path_discipline;
 pub mod agent_turn_context;
+pub mod antigravity;
 pub mod artifact_http;
 pub mod artifacts;
 pub mod background_jobs;

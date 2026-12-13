@@ -441,6 +441,14 @@ pub async fn prepare_agent_run(
             .map(|cfg| (cfg.sdk_model.clone(), cfg.sdk_runner_url.clone()))
             .unwrap_or_default();
         LocalDelegateRunSummary::for_cursor_sidecar(&model, &url)
+    } else if agent_engine == crate::runtime_toggles::AgentEngine::Antigravity {
+        let model = state
+            .antigravity_settings
+            .read()
+            .ok()
+            .map(|cfg| cfg.default_model.clone())
+            .unwrap_or_default();
+        LocalDelegateRunSummary::for_antigravity(&model)
     } else {
         state.llm.local_delegate_run_summary(cost_routing)
     };

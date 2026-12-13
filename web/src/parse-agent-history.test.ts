@@ -40,6 +40,7 @@ Engine: cursor
 Total: 1 iteration(s)`
     expect(parseEngineLine(header)).toBe('cursor')
     expect(formatEngineBadgeLabel('cursor')).toBe('Cursor')
+    expect(formatEngineBadgeLabel('antigravity')).toBe('Antigravity')
   })
 
   it('returns null when the header has no Engine line', () => {

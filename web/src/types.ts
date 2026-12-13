@@ -150,7 +150,7 @@ export type CursorEngineConfigResponse = {
   sidecar_reachable?: boolean
   api_key_configured?: boolean
   engine_ready?: boolean
-  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor'
+  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor' | 'antigravity'
   persona_id?: number | null
   /** `persona` when model/params come from the persona; otherwise `global`. */
   model_scope?: 'global' | 'persona'
@@ -178,7 +178,7 @@ export type RuntimeConfigResponse = {
   tool_output_debug?: boolean
   post_tool_evaluator_enabled?: boolean
   response_quality_evaluator_enabled?: boolean
-  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor'
+  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor' | 'antigravity'
   local_delegate_configured?: boolean
   local_delegate_tools_ok?: boolean
   local_delegate_ready?: boolean
@@ -259,8 +259,24 @@ export type GeminiAdkConfigResponse = {
   max_iterations?: number
   api_key_configured?: boolean
   engine_ready?: boolean
-  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor'
+  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor' | 'antigravity'
   schema_version?: number
+  message?: string
+}
+
+export type AntigravityEngineConfigResponse = {
+  ok?: boolean
+  oauth_connected?: boolean
+  account_email?: string | null
+  project_id?: string | null
+  tier?: string | null
+  model?: string
+  default_model?: string
+  max_iterations?: number
+  engine_ready?: boolean
+  model_scope?: 'global' | 'persona'
+  persona_id?: number | null
+  agent_engine?: 'classic' | 'classic_cost_routing' | 'gemini_adk' | 'cursor' | 'antigravity'
   message?: string
 }
 

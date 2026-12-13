@@ -128,6 +128,22 @@ impl LocalDelegateRunSummary {
         }
     }
 
+    pub fn for_antigravity(model: &str) -> Self {
+        let model = if model.trim().is_empty() {
+            crate::antigravity::DEFAULT_ANTIGRAVITY_MODEL
+        } else {
+            model.trim()
+        };
+        Self {
+            cost_routing_active: false,
+            strategy_provider: "antigravity".into(),
+            strategy_model: model.to_string(),
+            strategy_endpoint: "cloudcode-pa.googleapis.com".into(),
+            local_model: String::new(),
+            local_endpoint: String::new(),
+        }
+    }
+
     pub fn format_markdown_block(&self) -> String {
         if self.strategy_provider == "cursor_sdk" {
             return format!(
@@ -138,6 +154,12 @@ impl LocalDelegateRunSummary {
                 } else {
                     self.strategy_endpoint.as_str()
                 },
+            );
+        }
+        if self.strategy_provider == "antigravity" {
+            return format!(
+                "Antigravity: {} @ {}\n",
+                self.strategy_model, self.strategy_endpoint
             );
         }
         if self.cost_routing_active {
@@ -682,5 +704,14 @@ mod tests {
         assert!(md.contains("Cursor sidecar: composer-2.5 @ http://127.0.0.1:3848"));
         assert!(!md.contains("Local delegate"));
         assert!(!md.to_lowercase().contains("gemini"));
+    }
+
+    #[test]
+    fn antigravity_summary_names_cloudcode_endpoint() {
+        let summary = LocalDelegateRunSummary::for_antigravity("gemini-2.5-pro");
+        let md = summary.format_markdown_block();
+        assert!(md.contains("Antigravity: gemini-2.5-pro @ cloudcode-pa.googleapis.com"));
+        assert!(!md.contains("Local delegate"));
+        assert!(!md.contains("Cursor sidecar"));
     }
 }

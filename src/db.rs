@@ -104,7 +104,7 @@ const MAIN_CHAT_MESSAGE_VISIBILITY: &str = "(
     )
 )";
 
-const PERSONA_SELECT_COLS: &str = "id, chat_id, name, model_override, recent_history_min_user, recent_history_min_assistant, operator_memo, dense_delivery_enabled, dense_delivery_messaging_max_chars, dense_delivery_web_max_chars, dense_delivery_summary_chars, agent_engine_override, gemini_adk_topology, cursor_sdk_model, cursor_sdk_model_params, llm_provider_override, llm_base_url_override, local_delegate_base_url, local_delegate_model, local_delegate_tools_ok, user_message_rewrite_enabled";
+const PERSONA_SELECT_COLS: &str = "id, chat_id, name, model_override, recent_history_min_user, recent_history_min_assistant, operator_memo, dense_delivery_enabled, dense_delivery_messaging_max_chars, dense_delivery_web_max_chars, dense_delivery_summary_chars, agent_engine_override, gemini_adk_topology, cursor_sdk_model, cursor_sdk_model_params, llm_provider_override, llm_base_url_override, local_delegate_base_url, local_delegate_model, local_delegate_tools_ok, user_message_rewrite_enabled, antigravity_model";
 
 fn persona_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Persona> {
     Ok(Persona {
@@ -129,6 +129,7 @@ fn persona_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Persona> {
         local_delegate_model: row.get(18)?,
         local_delegate_tools_ok: row.get::<_, Option<i64>>(19)?.map(|value| value != 0),
         user_message_rewrite_enabled: row.get::<_, i64>(20)? != 0,
+        antigravity_model: row.get(21)?,
     })
 }
 
@@ -194,7 +195,7 @@ pub struct Persona {
     pub dense_delivery_web_max_chars: Option<i64>,
     /// Summary excerpt cap override (NULL → 800).
     pub dense_delivery_summary_chars: Option<i64>,
-    /// Per-persona agent engine (`classic` / `classic_cost_routing` / `cursor` / `gemini_adk`).
+    /// Per-persona agent engine (`classic` / `classic_cost_routing` / `cursor` / `gemini_adk` / `antigravity`).
     /// New personas default to `classic`. NULL/empty falls back to Classic (no inherit UI).
     pub agent_engine_override: Option<String>,
     /// Gemini ADK topology JSON for this persona. Empty stops a Gemini turn.
@@ -215,6 +216,8 @@ pub struct Persona {
     pub local_delegate_tools_ok: Option<bool>,
     /// When true, the system LLM rewrites the inbound user message before the persona sees it.
     pub user_message_rewrite_enabled: bool,
+    /// Antigravity model id for this persona. Empty stops an Antigravity turn.
+    pub antigravity_model: Option<String>,
 }
 
 /// Maximum `operator_memo` length (characters) for storage and prompt injection.
@@ -1334,6 +1337,7 @@ impl Database {
         Self::migrate_persona_user_message_rewrite(&conn)?;
         Self::migrate_gemini_adk_and_retire_deterministic(&conn)?;
         Self::migrate_persona_explicit_engine_and_cursor_model(&conn)?;
+        Self::migrate_persona_antigravity_model(&conn)?;
         Self::migrate_persona_llm_selection(&conn)?;
         Self::migrate_persona_owned_chat_llm(&conn)?;
         Self::migrate_hook_policy_schema(&conn)?;
@@ -2186,6 +2190,13 @@ impl Database {
                 OR trim(agent_engine_override) = ''",
             [],
         )?;
+        Ok(())
+    }
+
+    fn migrate_persona_antigravity_model(conn: &Connection) -> Result<(), FinallyAValueBotError> {
+        if !Self::column_exists(conn, "personas", "antigravity_model")? {
+            conn.execute("ALTER TABLE personas ADD COLUMN antigravity_model TEXT", [])?;
+        }
         Ok(())
     }
 
@@ -8881,6 +8892,21 @@ impl Database {
         Ok(rows > 0)
     }
 
+    pub fn set_persona_antigravity_model(
+        &self,
+        chat_id: i64,
+        persona_id: i64,
+        model: Option<&str>,
+    ) -> Result<bool, FinallyAValueBotError> {
+        let conn = self.conn.lock().unwrap();
+        let model_v = model.map(str::trim).filter(|s| !s.is_empty());
+        let rows = conn.execute(
+            "UPDATE personas SET antigravity_model = ?1 WHERE id = ?2 AND chat_id = ?3",
+            params![model_v, persona_id, chat_id],
+        )?;
+        Ok(rows > 0)
+    }
+
     /// Returns messages ranked by relevance (FTS5 rank).
     pub fn search_messages(
         &self,
@@ -11984,6 +12010,26 @@ mod tests {
             .unwrap();
         let p = db.get_persona(pid).unwrap().unwrap();
         assert!(p.agent_engine_override.is_none());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn test_persona_antigravity_model_round_trip() {
+        let (db, dir) = test_db();
+        let chat_id = 77;
+        let pid = test_persona(&db, chat_id);
+        let p = db.get_persona(pid).unwrap().unwrap();
+        assert!(p.antigravity_model.is_none());
+        assert!(db
+            .set_persona_antigravity_model(chat_id, pid, Some("gemini-2.5-pro"))
+            .unwrap());
+        let p = db.get_persona(pid).unwrap().unwrap();
+        assert_eq!(p.antigravity_model.as_deref(), Some("gemini-2.5-pro"));
+        assert!(db
+            .set_persona_antigravity_model(chat_id, pid, Some("  "))
+            .unwrap());
+        let p = db.get_persona(pid).unwrap().unwrap();
+        assert!(p.antigravity_model.is_none());
         cleanup(&dir);
     }
 

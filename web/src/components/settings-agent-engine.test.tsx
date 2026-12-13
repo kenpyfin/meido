@@ -6,6 +6,7 @@ import { SettingsAgentEnginePanel } from './settings-agent-engine'
 vi.mock('./settings-llm', () => ({ SettingsLlmPanel: () => <div>Model fields</div> }))
 vi.mock('./settings-cursor', () => ({ SettingsCursorPanel: () => <div>Cursor fields</div> }))
 vi.mock('./settings-gemini-adk', () => ({ SettingsGeminiAdkPanel: () => <div>Gemini fields</div> }))
+vi.mock('./settings-antigravity', () => ({ SettingsAntigravityPanel: () => <div>Antigravity fields</div> }))
 vi.mock('./settings-run-context', () => ({ SettingsRunContextPanel: () => <div>Run context</div> }))
 vi.mock('./llm-model-fields', () => ({ LocalModelFields: () => null }))
 vi.mock('./confirm-dialog', () => ({ ConfirmDialog: () => null }))
@@ -41,6 +42,14 @@ function api(path: string, init?: RequestInit) {
   if (path.includes('cursor-engine')) return Promise.resolve({ sdk_model: 'composer', engine_ready: true })
   if (path.includes('topology')) return Promise.resolve({ profile: { default_model: 'gemini' } })
   if (path.includes('gemini-adk')) return Promise.resolve({ engine_ready: true, api_key_configured: true })
+  if (path.includes('antigravity-engine')) {
+    return Promise.resolve({
+      oauth_connected: true,
+      engine_ready: true,
+      model: 'gemini-2.5-pro',
+      account_email: 'a***@example.com',
+    })
+  }
   return Promise.resolve({})
 }
 
@@ -60,7 +69,7 @@ afterEach(async () => {
 })
 
 describe('agent engine ledger', () => {
-  it('shows a 2×2 engine grid with live scope and a service note', async () => {
+  it('shows the engine grid with live scope and a service note', async () => {
     const onError = vi.fn()
     await act(async () => {
       root.render(
@@ -76,11 +85,12 @@ describe('agent engine ledger', () => {
       await Promise.resolve()
     })
     expect(container.querySelector('.mc-engine-grid')).not.toBeNull()
-    expect(container.querySelectorAll('.mc-engine-option')).toHaveLength(4)
+    expect(container.querySelectorAll('.mc-engine-option')).toHaveLength(5)
     expect(container.textContent).toContain('Single turn')
     expect(container.textContent).toContain('Classic · Cost routing')
     expect(container.textContent).toContain('Gemini ADK')
     expect(container.textContent).toContain('Cursor (SDK)')
+    expect(container.textContent).toContain('Antigravity')
     expect(container.textContent).toContain('Applies live')
     expect(container.textContent).toContain('Service note')
     expect(container.textContent).toContain('Ready')

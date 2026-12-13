@@ -310,7 +310,7 @@ pub struct PipelineStageRecord {
 pub struct PipelineFinishExtras {
     pub pipeline_stages: Vec<PipelineStageRecord>,
     pub cloud_calls: u32,
-    /// `classic` | `gemini_adk` | `cursor`
+    /// `classic` | `gemini_adk` | `cursor` | `antigravity`
     pub agent_engine: String,
 }
 

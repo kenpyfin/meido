@@ -258,6 +258,7 @@ export function formatEngineBadgeLabel(engine: string): string {
   if (trimmed === 'classic') return 'Classic'
   if (trimmed.startsWith('classic')) return trimmed
   if (trimmed === 'gemini_adk' || trimmed === 'adk') return 'Gemini ADK'
+  if (trimmed === 'antigravity') return 'Antigravity'
   if (trimmed === 'deterministic') return 'Classic' // legacy label
   return trimmed
 }

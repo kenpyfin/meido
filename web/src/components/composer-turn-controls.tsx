@@ -129,6 +129,20 @@ export function ComposerTurnControls({
           const label = topo.profile?.default_model?.trim()
           defaultLabel = label ? `Persona · ${label}` : 'Persona default'
           choices = listedModelIds(modelsRes.models).map((id) => ({ id, label: id }))
+        } else if (engine === 'antigravity') {
+          const [cfg, modelsRes] = await Promise.all([
+            api<{ model?: string }>(`/api/antigravity-engine?persona_id=${personaId}`),
+            api<{ models?: Array<{ id: string; display_name?: string }> }>(
+              '/api/antigravity-engine/models',
+            ).catch(() => ({ models: [] as Array<{ id: string; display_name?: string }> })),
+          ])
+          if (cancelled) return
+          const label = cfg.model?.trim()
+          defaultLabel = label ? `Persona · ${label}` : 'Persona default'
+          choices = (modelsRes.models ?? []).map((m) => ({
+            id: m.id,
+            label: m.display_name || m.id,
+          }))
         } else {
           // Single turn / Cost routing: models for the persona's current provider only.
           const llm = await api<LlmConfigResponse>(`/api/llm?persona_id=${personaId}`)

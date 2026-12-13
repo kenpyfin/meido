@@ -599,6 +599,8 @@ struct PersonaCreateRequest {
     cursor_sdk_model: Option<String>,
     #[serde(default)]
     gemini_default_model: Option<String>,
+    #[serde(default)]
+    antigravity_model: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -7496,9 +7498,10 @@ async fn api_personas_create(
     let name_owned = name.to_string();
     let engine = crate::runtime_toggles::AgentEngine::parse_override(body.agent_engine.trim())
         .ok_or((
-            StatusCode::BAD_REQUEST,
-            "agent_engine must be classic, classic_cost_routing, cursor, or gemini_adk".to_string(),
-        ))?;
+        StatusCode::BAD_REQUEST,
+        "agent_engine must be classic, classic_cost_routing, cursor, gemini_adk, or antigravity"
+            .to_string(),
+    ))?;
     let provider = body
         .llm_provider
         .as_deref()
@@ -7537,6 +7540,12 @@ async fn api_personas_create(
         .map(str::to_string);
     let gemini_model = body
         .gemini_default_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let antigravity_model = body
+        .antigravity_model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -7585,6 +7594,14 @@ async fn api_personas_create(
                 ));
             }
         }
+        crate::runtime_toggles::AgentEngine::Antigravity => {
+            if antigravity_model.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "An Antigravity model is required.".into(),
+                ));
+            }
+        }
     }
     let engine_str = engine.as_str().to_string();
     let gemini_topology = gemini_model.map(|model| {
@@ -7601,6 +7618,7 @@ async fn api_personas_create(
         let local_model = local_model.clone();
         let cursor_model = cursor_model.clone();
         let gemini_topology = gemini_topology.clone();
+        let antigravity_model = antigravity_model.clone();
         move |db| {
             let persona_id = db.create_persona(chat_id, &name_owned, model.as_deref())?;
             db.set_persona_engine_override(chat_id, persona_id, Some(&engine_str))?;
@@ -7627,6 +7645,9 @@ async fn api_personas_create(
             }
             if let Some(topology) = gemini_topology.as_deref() {
                 db.set_persona_gemini_adk_topology(chat_id, persona_id, Some(topology))?;
+            }
+            if let Some(antigravity_model) = antigravity_model.as_deref() {
+                db.set_persona_antigravity_model(chat_id, persona_id, Some(antigravity_model))?;
             }
             Ok(persona_id)
         }
@@ -9441,6 +9462,9 @@ async fn api_runtime_patch(
             crate::runtime_toggles::AgentEngine::Cursor => {
                 "Agent engine set to Cursor SDK (local sidecar)."
             }
+            crate::runtime_toggles::AgentEngine::Antigravity => {
+                "Agent engine set to Antigravity (Cloud Code Assist + OAuth quota)."
+            }
             crate::runtime_toggles::AgentEngine::ClassicCostRouting => {
                 "Agent engine set to Classic · Cost routing."
             }
@@ -9561,6 +9585,240 @@ async fn api_runtime_patch(
         "warnings": warnings,
         "source": "app_settings",
         "message": message,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct AntigravityEngineQuery {
+    #[serde(default)]
+    persona_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AntigravityEnginePatchRequest {
+    #[serde(default)]
+    persona_id: Option<i64>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    default_model: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AntigravityOAuthStartRequest {
+    #[serde(default)]
+    redirect_uri: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AntigravityOAuthCallbackRequest {
+    code: String,
+    state: String,
+}
+
+async fn api_antigravity_engine_get(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Query(query): Query<AntigravityEngineQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    let chat_id = resolve_chat_id_for_web(None, &state.app_state.config)?;
+    let settings = state
+        .app_state
+        .antigravity_settings
+        .read()
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "antigravity_settings lock poisoned".into(),
+            )
+        })?
+        .clone();
+    let status = state.app_state.antigravity_oauth.public_status().await;
+    let mut model = settings.default_model.clone();
+    let mut model_scope = "global";
+    let mut persona_id_out = None;
+    if let Some(pid) = query.persona_id {
+        let persona = call_blocking(state.app_state.db.clone(), move |db| db.get_persona(pid))
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let Some(persona) = persona.filter(|p| p.chat_id == chat_id) else {
+            return Err((StatusCode::NOT_FOUND, "persona not found".into()));
+        };
+        if let Some(m) = persona
+            .antigravity_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            model = m.to_string();
+            model_scope = "persona";
+        }
+        persona_id_out = Some(pid);
+    }
+    let engine_ready = settings.engine_ready(status.oauth_connected) && !model.trim().is_empty();
+    Ok(Json(json!({
+        "ok": true,
+        "oauth_connected": status.oauth_connected,
+        "account_email": status.account_email,
+        "project_id": status.project_id,
+        "tier": status.tier,
+        "model": model,
+        "default_model": settings.default_model,
+        "max_iterations": settings.max_iterations,
+        "engine_ready": engine_ready,
+        "model_scope": model_scope,
+        "persona_id": persona_id_out,
+        "agent_engine": state.app_state.runtime_toggles.agent_engine().as_str(),
+    })))
+}
+
+async fn api_antigravity_engine_patch(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Json(body): Json<AntigravityEnginePatchRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    let chat_id = resolve_chat_id_for_web(None, &state.app_state.config)?;
+    let model = body
+        .model
+        .as_deref()
+        .or(body.default_model.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let Some(model) = model else {
+        return Err((StatusCode::BAD_REQUEST, "model is required".into()));
+    };
+
+    if let Some(pid) = body.persona_id {
+        let model_db = model.clone();
+        let updated = call_blocking(state.app_state.db.clone(), move |db| {
+            db.set_persona_antigravity_model(chat_id, pid, Some(&model_db))
+        })
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if !updated {
+            return Err((StatusCode::NOT_FOUND, "persona not found".into()));
+        }
+        return Ok(Json(json!({
+            "ok": true,
+            "model": model,
+            "persona_id": pid,
+            "message": "Antigravity model saved for this persona.",
+        })));
+    }
+
+    call_blocking(state.app_state.db.clone(), {
+        let model = model.clone();
+        move |db| crate::antigravity::config::persist_default_model(db, &model)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Ok(mut guard) = state.app_state.antigravity_settings.write() {
+        guard.default_model = model.clone();
+    }
+    Ok(Json(json!({
+        "ok": true,
+        "model": model,
+        "message": "Antigravity default model saved.",
+    })))
+}
+
+async fn api_antigravity_engine_models_get(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    Ok(Json(json!({
+        "ok": true,
+        "models": crate::antigravity::config::catalog_models_json(),
+    })))
+}
+
+async fn api_antigravity_oauth_start(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Json(body): Json<AntigravityOAuthStartRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    let redirect_uri = body
+        .redirect_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("http://127.0.0.1:8765/oauth-callback");
+    let start = state
+        .app_state
+        .antigravity_oauth
+        .start_oauth(redirect_uri)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "auth_url": start.auth_url,
+        "state": start.state,
+        "redirect_uri": start.redirect_uri,
+        "message": "Open the auth URL, then paste the code (or full redirect URL) back into Finish sign-in.",
+    })))
+}
+
+async fn api_antigravity_oauth_callback(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+    Json(body): Json<AntigravityOAuthCallbackRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    let mut code = body.code.trim().to_string();
+    // Allow pasting a full redirect URL that embeds ?code=
+    if code.contains("code=") {
+        if let Some(q) = code.split('?').nth(1).or_else(|| code.split('#').nth(1)) {
+            for pair in q.split('&') {
+                if let Some(v) = pair.strip_prefix("code=") {
+                    code = urlencoding::decode(v)
+                        .unwrap_or_else(|_| std::borrow::Cow::Borrowed(v))
+                        .into_owned();
+                    break;
+                }
+            }
+        }
+    }
+    let creds = state
+        .app_state
+        .antigravity_oauth
+        .complete_oauth(
+            &code,
+            body.state.trim(),
+            state.app_state.env_redactor.as_ref(),
+        )
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let status = state.app_state.antigravity_oauth.public_status().await;
+    Ok(Json(json!({
+        "ok": true,
+        "oauth_connected": true,
+        "account_email": status.account_email,
+        "project_id": creds.project_id,
+        "tier": creds.tier,
+        "message": "Antigravity signed in. Tokens are stored locally and never shown here.",
+    })))
+}
+
+async fn api_antigravity_disconnect(
+    headers: HeaderMap,
+    State(state): State<WebState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_auth(&headers, &state)?;
+    state
+        .app_state
+        .antigravity_oauth
+        .disconnect()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "oauth_connected": false,
+        "message": "Antigravity disconnected. Sign in again before the next Antigravity turn.",
     })))
 }
 
@@ -12109,6 +12367,26 @@ fn build_router(web_state: WebState) -> Router {
             "/api/gemini-adk/topology",
             get(api_gemini_adk_topology_get).patch(api_gemini_adk_topology_patch),
         )
+        .route(
+            "/api/antigravity-engine",
+            get(api_antigravity_engine_get).patch(api_antigravity_engine_patch),
+        )
+        .route(
+            "/api/antigravity-engine/models",
+            get(api_antigravity_engine_models_get),
+        )
+        .route(
+            "/api/antigravity-engine/oauth/start",
+            post(api_antigravity_oauth_start),
+        )
+        .route(
+            "/api/antigravity-engine/oauth/callback",
+            post(api_antigravity_oauth_callback),
+        )
+        .route(
+            "/api/antigravity-engine/disconnect",
+            post(api_antigravity_disconnect),
+        )
         .route("/api/restart", post(api_restart_post))
         .route(
             "/api/channels/integration",
@@ -12716,6 +12994,13 @@ mod tests {
         let gemini_adk_profile = Arc::new(std::sync::RwLock::new(
             crate::gemini_adk::AdkTopologyProfile::default_profile(),
         ));
+        let antigravity_settings_val = crate::antigravity::AntigravitySettings::from_env(&cfg);
+        let antigravity_oauth = crate::antigravity::AntigravityOAuth::new(
+            &cfg,
+            antigravity_settings_val.oauth_client_id.clone(),
+            antigravity_settings_val.oauth_client_secret.clone(),
+        );
+        let antigravity_settings = Arc::new(std::sync::RwLock::new(antigravity_settings_val));
         let cursor_sidecar = crate::cursor_sdk_sidecar::SidecarHandle::inactive();
         let steel_browser = crate::steel_browser_sidecar::SteelBrowserHandle::inactive();
         let state = AppState {
@@ -12725,6 +13010,8 @@ mod tests {
             cursor_settings,
             gemini_adk_settings,
             gemini_adk_profile,
+            antigravity_settings,
+            antigravity_oauth,
             cursor_sidecar,
             steel_browser,
             telegram_bots: Arc::new(telegram_bots),

@@ -287,6 +287,8 @@ pub struct AppState {
     pub cursor_settings: Arc<std::sync::RwLock<crate::cursor_engine_config::CursorEngineSettings>>,
     pub gemini_adk_settings: Arc<std::sync::RwLock<crate::gemini_adk::GeminiAdkSettings>>,
     pub gemini_adk_profile: Arc<std::sync::RwLock<crate::gemini_adk::AdkTopologyProfile>>,
+    pub antigravity_settings: Arc<std::sync::RwLock<crate::antigravity::AntigravitySettings>>,
+    pub antigravity_oauth: Arc<crate::antigravity::AntigravityOAuth>,
     pub cursor_sidecar: Arc<crate::cursor_sdk_sidecar::SidecarHandle>,
     pub steel_browser: Arc<crate::steel_browser_sidecar::SteelBrowserHandle>,
     /// Telegram bots keyed by `channel_bot_instances.id`.
@@ -504,6 +506,9 @@ pub async fn process_with_agent_with_events(
     } else if run_engine == crate::runtime_toggles::AgentEngine::Cursor {
         let prep = prepare_agent_run(state, &context, override_prompt, images).await?;
         crate::cursor_engine::run_cursor_engine(state, context, prep, event_tx, cancel).await
+    } else if run_engine == crate::runtime_toggles::AgentEngine::Antigravity {
+        let prep = prepare_agent_run(state, &context, override_prompt, images).await?;
+        crate::antigravity::run_antigravity_engine(state, context, prep, event_tx, cancel).await
     } else {
         process_classic_agent_with_events(state, context, override_prompt, images, event_tx, cancel)
             .await

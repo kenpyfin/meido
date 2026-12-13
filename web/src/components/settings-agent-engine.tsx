@@ -10,8 +10,10 @@ import { LocalModelFields } from './llm-model-fields'
 import { SettingsLlmPanel } from './settings-llm'
 import { SettingsCursorPanel } from './settings-cursor'
 import { SettingsGeminiAdkPanel } from './settings-gemini-adk'
+import { SettingsAntigravityPanel } from './settings-antigravity'
 import { SettingsRunContextPanel } from './settings-run-context'
 import type {
+  AntigravityEngineConfigResponse,
   CursorEngineConfigResponse,
   GeminiAdkConfigResponse,
   Persona,
@@ -68,6 +70,18 @@ async function missingModelNotice(
     }
     return null
   }
+  if (engine === 'antigravity') {
+    const ag = await api<{ model?: string; oauth_connected?: boolean }>(
+      `/api/antigravity-engine?persona_id=${personaId}`,
+    )
+    if (!ag.oauth_connected) {
+      return 'Sign in to Antigravity below before the next turn.'
+    }
+    if (!ag.model?.trim()) {
+      return 'Set this persona’s Antigravity model below before the next turn.'
+    }
+    return null
+  }
   return null
 }
 
@@ -87,6 +101,12 @@ async function engineCardLabel(
     if (engine === 'gemini_adk') {
       const gemini = await api<GeminiAdkConfigResponse>('/api/gemini-adk')
       if (!gemini.engine_ready) return 'Needs setup'
+    }
+    if (engine === 'antigravity') {
+      const ag = await api<AntigravityEngineConfigResponse>(
+        `/api/antigravity-engine?persona_id=${personaId}`,
+      )
+      if (!ag.engine_ready) return 'Needs setup'
     }
     return 'Ready'
   } catch {
@@ -134,6 +154,9 @@ export function SettingsAgentEnginePanel({
   const [runtime, setRuntime] = useState<RuntimeConfigResponse | null>(null)
   const [cursorStatus, setCursorStatus] = useState<CursorEngineConfigResponse | null>(null)
   const [geminiStatus, setGeminiStatus] = useState<GeminiAdkConfigResponse | null>(null)
+  const [antigravityStatus, setAntigravityStatus] = useState<AntigravityEngineConfigResponse | null>(
+    null,
+  )
   const [personaEngine, setPersonaEngine] = useState<PersonaAgentEngineInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [savingKey, setSavingKey] = useState<string | null>(null)
@@ -168,6 +191,21 @@ export function SettingsAgentEnginePanel({
       setGeminiStatus(null)
     }
   }, [api])
+
+  const refreshAntigravityStatus = useCallback(async () => {
+    if (activePersonaId == null) {
+      setAntigravityStatus(null)
+      return
+    }
+    try {
+      const ag = await api<AntigravityEngineConfigResponse>(
+        `/api/antigravity-engine?persona_id=${activePersonaId}`,
+      )
+      setAntigravityStatus(ag)
+    } catch {
+      setAntigravityStatus(null)
+    }
+  }, [activePersonaId, api])
 
   const load = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -212,6 +250,11 @@ export function SettingsAgentEnginePanel({
         } else {
           setGeminiStatus(null)
         }
+        if (effective === 'antigravity') {
+          void refreshAntigravityStatus()
+        } else {
+          setAntigravityStatus(null)
+        }
         try {
           setModelGap(await missingModelNotice(api, activePersonaId, effective))
         } catch {
@@ -227,13 +270,21 @@ export function SettingsAgentEnginePanel({
           setRuntime(null)
           setCursorStatus(null)
           setGeminiStatus(null)
+          setAntigravityStatus(null)
           setPersonaEngine(null)
         }
       } finally {
         setLoading(false)
       }
     },
-    [activePersonaId, api, onError, refreshCursorStatus, refreshGeminiStatus],
+    [
+      activePersonaId,
+      api,
+      onError,
+      refreshAntigravityStatus,
+      refreshCursorStatus,
+      refreshGeminiStatus,
+    ],
   )
 
   useEffect(() => {
@@ -279,7 +330,9 @@ export function SettingsAgentEnginePanel({
   const busy = savingKey != null
   const cursorMissing = selectedEngine === 'cursor' && cursorStatus != null && !cursorStatus.engine_ready
   const geminiMissing = selectedEngine === 'gemini_adk' && geminiStatus != null && !geminiStatus.engine_ready
-  const engineMissing = cursorMissing || geminiMissing
+  const antigravityMissing =
+    selectedEngine === 'antigravity' && antigravityStatus != null && !antigravityStatus.engine_ready
+  const engineMissing = cursorMissing || geminiMissing || antigravityMissing
   const engineOwed = activePersonaId == null || engineMissing || modelGap != null
   const cursorDetail = cursorMissing
     ? `${cursorStatus?.sidecar_reachable ? 'Sidecar up' : 'Sidecar down'}, API key ${cursorStatus?.api_key_configured ? 'set' : 'missing'}, health ${cursorStatus?.sdk_runner_ok ? 'verified' : 'not verified'}. Finish setup in the Cursor panel below.`
@@ -295,6 +348,11 @@ export function SettingsAgentEnginePanel({
       {'. Then finish setup in the Gemini ADK panel below.'}
     </>
   ) : undefined
+  const antigravityDetail = antigravityMissing
+    ? `${antigravityStatus?.oauth_connected ? 'Signed in' : 'Needs sign-in'}${
+        antigravityStatus?.account_email ? ` (${antigravityStatus.account_email})` : ''
+      }. Finish setup in the Antigravity panel below.`
+    : undefined
 
   const refreshModelGap = useCallback(() => {
     void (async () => {
@@ -336,7 +394,9 @@ export function SettingsAgentEnginePanel({
             <LedgerStatusRow
               label="Engine"
               state={engineMissing ? 'Missing' : 'Ready'}
-              detail={cursorMissing ? cursorDetail : geminiDetail}
+              detail={
+                cursorMissing ? cursorDetail : geminiMissing ? geminiDetail : antigravityDetail
+              }
             />
           )}
           {modelGap ? <LedgerStatusRow label="Model" state="Missing" detail={modelGap} /> : null}
@@ -433,6 +493,14 @@ export function SettingsAgentEnginePanel({
             onError={onError}
             activePersonaId={activePersonaId}
             scope="topology"
+            onSaved={refreshModelGap}
+          />
+        ) : null}
+        {selectedEngine === 'antigravity' ? (
+          <SettingsAntigravityPanel
+            api={api}
+            onError={onError}
+            activePersonaId={activePersonaId}
             onSaved={refreshModelGap}
           />
         ) : null}
