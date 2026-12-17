@@ -3,7 +3,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoordinatorBriefingItem, CoordinatorTranscriptItem } from '@/lib/coordinator-voice/types'
 import { buttonByText, flush, setInputValue } from '@/test-utils/ui-mocks'
-import { CoordinatorHost, historyFromTranscripts, upsertTranscript, type CoordinatorHostProps } from './coordinator-host'
+import {
+  CoordinatorHost,
+  historyFromTranscripts,
+  isScheduledBriefing,
+  replyBriefingTranscriptItem,
+  upsertTranscript,
+  type CoordinatorHostProps,
+} from './coordinator-host'
 
 const mocks = vi.hoisted(() => {
   const transports: Array<{
@@ -69,7 +76,11 @@ vi.mock('@/lib/coordinator-voice/stitched-voice-transport', () => ({ StitchedVoi
 vi.mock('@/components/ui/button', async () => (await import('@/test-utils/ui-mocks')).buttonModule)
 vi.mock('@/components/ui/input', async () => (await import('@/test-utils/ui-mocks')).inputModule)
 
-function briefing(id: number, status: CoordinatorBriefingItem['status'] = 'unread'): CoordinatorBriefingItem {
+function briefing(
+  id: number,
+  status: CoordinatorBriefingItem['status'] = 'unread',
+  overrides: Partial<CoordinatorBriefingItem> = {},
+): CoordinatorBriefingItem {
   return {
     id,
     chat_id: 1,
@@ -81,6 +92,7 @@ function briefing(id: number, status: CoordinatorBriefingItem['status'] = 'unrea
     spoken_text: `Nova finished task ${id}.`,
     status,
     created_at: '2026-12-05T10:00:00Z',
+    ...overrides,
   }
 }
 
@@ -300,7 +312,48 @@ describe('CoordinatorHost', () => {
     expect(mocks.speak).toHaveBeenCalledWith(expect.objectContaining({ briefingId: 2, chatId: 1 }))
     expect(mocks.setCoordinatorBriefingStatus).toHaveBeenCalledWith(1, 2, 'played')
     expect(container.textContent).not.toContain('Briefing —')
+    expect(container.querySelector('[data-role="assistant"]')?.textContent).toBe('Nova finished task 2.')
+  })
+
+  it('keeps a reply briefing in Headmaid history after dismiss for follow-up chat', async () => {
+    mocks.fetchCoordinatorBriefings.mockResolvedValue({ briefings: [briefing(21)], unread: 1 })
+    await render(props({ unreadBriefings: 1 }))
+    expect(container.querySelector('[data-role="assistant"]')?.textContent).toBe('Nova finished task 21.')
+    await act(async () => buttonByText(container, 'Dismiss')?.click())
+    await act(async () => {
+      await flush()
+    })
+    expect(container.querySelector('[data-briefing-id="21"]')).toBeNull()
+    expect(container.querySelector('[data-role="assistant"]')?.textContent).toBe('Nova finished task 21.')
+
+    mocks.postCoordinatorChat.mockResolvedValue({ ok: true, reply: 'Follow-up on that.', actions: [] })
+    const input = container.querySelector('input[aria-label="Message Headmaid"]') as HTMLInputElement
+    await act(async () => setInputValue(input, 'what did Nova finish?'))
+    await act(async () => buttonByText(container, 'Send')?.click())
+    await act(async () => {
+      await flush()
+    })
+    expect(mocks.postCoordinatorChat).toHaveBeenCalledWith(1, 'what did Nova finish?', [
+      { role: 'assistant', text: 'Nova finished task 21.' },
+    ])
+  })
+
+  it('does not put scheduled briefings into Headmaid chat history', async () => {
+    mocks.fetchCoordinatorBriefings.mockResolvedValue({
+      briefings: [briefing(22, 'unread', { run_id: 'scheduled_run:1', spoken_text: 'Scheduled job done.' })],
+      unread: 1,
+    })
+    await render(props({ unreadBriefings: 1 }))
+    expect(container.textContent).toContain('Scheduled job done.')
+    expect(container.querySelector('[data-briefing-id="22"]')).not.toBeNull()
     expect(container.querySelector('[data-role="assistant"]')).toBeNull()
+  })
+
+  it('classifies scheduler run keys as scheduled briefings', () => {
+    expect(isScheduledBriefing(briefing(1, 'unread', { run_id: 'scheduled_run:9' }))).toBe(true)
+    expect(isScheduledBriefing(briefing(1, 'unread', { run_id: 'scheduled:3' }))).toBe(true)
+    expect(isScheduledBriefing(briefing(1, 'unread', { run_id: 'run-1' }))).toBe(false)
+    expect(replyBriefingTranscriptItem(briefing(7)).id).toBe('b:7')
   })
 
   it('speaks a new briefing on its own in Auto-speak when audio is unlocked', async () => {

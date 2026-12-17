@@ -62,6 +62,27 @@ export function upsertTranscript(
   return next.length > MAX_TRANSCRIPTS ? next.slice(next.length - MAX_TRANSCRIPTS) : next
 }
 
+/** Scheduler tags runs as `scheduled_run:{id}` or `scheduled:{task_id}`. */
+export function isScheduledBriefing(briefing: CoordinatorBriefingItem): boolean {
+  const runId = briefing.run_id ?? ''
+  return runId.startsWith('scheduled_run:') || runId.startsWith('scheduled:')
+}
+
+/** Deterministic transcript row so a reply briefing survives dismiss and remount. */
+export function replyBriefingTranscriptItem(
+  briefing: CoordinatorBriefingItem,
+  at = Date.now(),
+): CoordinatorTranscriptItem {
+  return {
+    id: `b:${briefing.id}`,
+    role: 'assistant',
+    text: briefing.spoken_text,
+    final: true,
+    at,
+    source: 'text',
+  }
+}
+
 function readDelivery(): DeliveryMode {
   try {
     return window.localStorage.getItem(DELIVERY_STORAGE_KEY) === 'auto_speak' ? 'auto_speak' : 'chime_click'
@@ -353,6 +374,18 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
     [],
   )
 
+  /** Keep reply briefings in Headmaid chat history so follow-ups still see them after dismiss. */
+  const recordReplyBriefingInTranscript = useCallback(
+    (briefing: CoordinatorBriefingItem) => {
+      if (isScheduledBriefing(briefing)) return
+      if (!briefing.spoken_text.trim()) return
+      pushTranscript(replyBriefingTranscriptItem(briefing))
+    },
+    [pushTranscript],
+  )
+  const recordReplyBriefingRef = useRef(recordReplyBriefingInTranscript)
+  recordReplyBriefingRef.current = recordReplyBriefingInTranscript
+
   const playBriefing = useCallback(
     async (briefing: CoordinatorBriefingItem) => {
       setError('')
@@ -364,6 +397,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         void markPlayed(briefing)
         return
       }
+      recordReplyBriefingInTranscript(briefing)
       try {
         await unlockAudio()
         speechRef.current?.cancel()
@@ -386,7 +420,7 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         if (playingIdRef.current === briefing.id) setPlaying(null)
       }
     },
-    [markPlayed, setPlaying],
+    [markPlayed, recordReplyBriefingInTranscript, setPlaying],
   )
   const playBriefingRef = useRef(playBriefing)
   playBriefingRef.current = playBriefing
@@ -450,7 +484,13 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         const known = knownBriefingsRef.current
         if (known == null) {
           // First load: briefings that were already waiting are shown, never auto-spoken.
+          // Reply briefings still join Headmaid history so a follow-up can reference them.
           knownBriefingsRef.current = new Set(visible.map((b) => b.id))
+          for (const briefing of visible) {
+            if (briefing.status === 'unread') {
+              recordReplyBriefingRef.current(briefing)
+            }
+          }
           return
         }
         const fresh = visible.filter((b) => b.status === 'unread' && !known.has(b.id))
@@ -458,12 +498,13 @@ export const CoordinatorHost = React.memo(function CoordinatorHost({
         for (const briefing of fresh) {
           const live = transportRef.current
           if (deliveryRef.current === 'auto_speak' && live) {
-            // Live call: speak into the call context without adding a tray chat message.
+            // Live call: speak into the call context; the engine emits its own transcript.
             await playBriefingRef.current(briefing)
           } else if (deliveryRef.current === 'auto_speak' && audioRunning()) {
             await playBriefingRef.current(briefing)
           } else {
             // Chime and wait for a click. Also the fallback when the browser blocks sound.
+            recordReplyBriefingRef.current(briefing)
             playChime()
           }
         }

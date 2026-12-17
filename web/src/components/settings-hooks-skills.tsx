@@ -62,13 +62,9 @@ function setsEqual<T>(a: Set<T>, b: Set<T>): boolean {
 }
 
 function hookAvailableForPersona(hook: HookDefinition): boolean {
-  if (hook.scoped_for_persona === false) return false
-  if (hook.allowed_for_persona === false) return false
-  return true
-}
-
-function skillAvailableForPersona(skill: SkillCatalogEntry): boolean {
-  return skill.allowed_for_persona !== false
+  // Scope only — do not hide hooks merely missing from the allowlist, or the
+  // operator cannot check them when "Restrict hooks to selected" is on.
+  return hook.scoped_for_persona !== false
 }
 
 function hookScopeLabel(hook: HookDefinition): string {
@@ -114,12 +110,14 @@ function skillStatusLabel(
   selectedSkillNames: Set<string>,
 ): { text: string; color: 'green' | 'orange' | 'red' } | null {
   if (activePersonaId == null) return null
-  if (!skillAvailableForPersona(skill)) return { text: 'Blocked by policy', color: 'red' }
   if (restrictSkills && !selectedSkillNames.has(skill.name)) {
     return { text: 'Not in allowlist', color: 'orange' }
   }
   if (restrictSkills && selectedSkillNames.has(skill.name)) {
     return { text: 'Allowed', color: 'green' }
+  }
+  if (!restrictSkills && skill.allowed_for_persona === false) {
+    return { text: 'Blocked by policy', color: 'red' }
   }
   return { text: 'Available', color: 'green' }
 }
@@ -509,7 +507,7 @@ export function SettingsHooksPanel({ api, onError, activePersonaId }: Props) {
               disabled={saving}
               onCheckedChange={(checked) => setShowAllPersonas(checked === true)}
             />
-            Show all personas (include hooks unavailable for this persona)
+            Show all personas (include hooks scoped to other personas)
           </div>
         </label>
       ) : null}
@@ -667,7 +665,6 @@ export function SettingsSkillsPanel({ api, onError, activePersonaId }: Props) {
   const [sourceFilter, setSourceFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [platformFilter, setPlatformFilter] = useState('all')
-  const [showAllPersonas, setShowAllPersonas] = useState(false)
 
   useEffect(() => {
     const skillRestrict = policy != null && !policy.uses_default_skills
@@ -682,29 +679,23 @@ export function SettingsSkillsPanel({ api, onError, activePersonaId }: Props) {
   }, [policy, skills])
 
   useEffect(() => {
-    setShowAllPersonas(false)
     setSearch('')
     setSourceFilter('all')
     setStatusFilter('all')
     setPlatformFilter('all')
   }, [activePersonaId])
 
-  const personaFilteredSkills = useMemo(() => {
-    if (activePersonaId == null || showAllPersonas) return skills
-    return skills.filter(skillAvailableForPersona)
-  }, [activePersonaId, showAllPersonas, skills])
-
   const platforms = useMemo(() => {
     const names = new Set<string>()
-    for (const skill of personaFilteredSkills) {
+    for (const skill of skills) {
       for (const platform of skill.platforms ?? []) names.add(platform)
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b))
-  }, [personaFilteredSkills])
+  }, [skills])
 
   const filteredSkills = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return personaFilteredSkills.filter((skill) => {
+    return skills.filter((skill) => {
       if (q && !matchesFilter(skillSearchText(skill), q)) return false
       if (sourceFilter === 'remote' && !skill.remote) return false
       if (sourceFilter === 'local' && skill.remote) return false
@@ -719,19 +710,20 @@ export function SettingsSkillsPanel({ api, onError, activePersonaId }: Props) {
     })
   }, [
     activePersonaId,
-    personaFilteredSkills,
     platformFilter,
     restrictSkills,
     search,
     selectedSkillNames,
+    skills,
     sourceFilter,
     statusFilter,
   ])
 
-  const skillsAvailableCount = useMemo(
-    () => (activePersonaId == null ? skills.length : skills.filter(skillAvailableForPersona).length),
-    [activePersonaId, skills],
-  )
+  const skillsAllowedCount = useMemo(() => {
+    if (activePersonaId == null) return skills.length
+    if (!restrictSkills) return skills.length
+    return skills.filter((skill) => selectedSkillNames.has(skill.name)).length
+  }, [activePersonaId, restrictSkills, selectedSkillNames, skills])
 
   const policyDirty = useMemo(() => {
     if (activePersonaId == null || policy == null) return false
@@ -851,25 +843,12 @@ export function SettingsSkillsPanel({ api, onError, activePersonaId }: Props) {
         </div>
       )}
 
-      {activePersonaId != null ? (
-        <label>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              checked={showAllPersonas}
-              disabled={saving}
-              onCheckedChange={(checked) => setShowAllPersonas(checked === true)}
-            />
-            Show all personas (include skills unavailable for this persona)
-          </div>
-        </label>
-      ) : null}
-
       <span className="font-semibold">Skills catalog</span>
       <span>
         {activePersonaId != null
-          ? showAllPersonas
-            ? `Showing ${filteredSkills.length} of ${skillsTotal} skills (${skillsAvailableCount} available for persona #${activePersonaId}, ${skillsRemoteCount} remote)`
-            : `Showing ${filteredSkills.length} of ${personaFilteredSkills.length} skills available for persona #${activePersonaId} (${skillsRemoteCount} remote total)`
+          ? restrictSkills
+            ? `Showing ${filteredSkills.length} of ${skillsTotal} skills (${skillsAllowedCount} allowed for persona #${activePersonaId}, ${skillsRemoteCount} remote)`
+            : `Showing ${filteredSkills.length} of ${skillsTotal} skills for persona #${activePersonaId} (${skillsRemoteCount} remote)`
           : `Showing ${filteredSkills.length} of ${skillsTotal} skills (${skillsRemoteCount} remote — API or other platform)`}
         {activePersonaId != null && restrictSkills ? ' · checkboxes when skill restriction is on' : ''}
         . Skills only under <code>shared/workspace/</code> are not listed — move them to <code>skills/</code>.
