@@ -32,7 +32,7 @@ use crate::background_jobs::{
     try_enqueue_background_handoff, HandoffEnqueueOutcome,
 };
 use crate::channel::{deliver_agent_final_to_contact, deliver_to_contact, DeliveryScope};
-use crate::chat_queue::{QueueEnqueueMeta, QueueRemoveOutcome, QueueSource};
+use crate::chat_queue::{QueueEnqueueMeta, QueueLaneScope, QueueRemoveOutcome, QueueSource};
 use crate::claude::{Message, MessageContent};
 use crate::config::Config;
 use crate::db::{
@@ -243,6 +243,10 @@ impl RunHub {
             guard.remove(&run_id);
         });
     }
+}
+
+fn request_hub_lane_key(chat_id: i64, persona_id: i64, scope: &QueueLaneScope) -> String {
+    format!("chat:{chat_id}:p:{persona_id}:{}", scope.as_label())
 }
 
 impl RequestHub {
@@ -1188,18 +1192,6 @@ async fn enqueue_persona_turn(
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     let start = Instant::now();
     let chat_id = resolve_chat_id_for_web(body.chat_id, &state.app_state.config)?;
-    let key = format!("chat:{}", chat_id);
-    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
-        info!(
-            target: "web",
-            endpoint = "/api/send",
-            chat_id = chat_id,
-            status = status.as_u16(),
-            reason = %msg,
-            "Request rejected by limiter"
-        );
-        return Err((status, msg));
-    }
     let run_id = uuid::Uuid::new_v4().to_string();
     state.run_hub.create(&run_id).await;
     let cid = chat_id;
@@ -1212,6 +1204,20 @@ async fn enqueue_persona_turn(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
+    let lane_scope = QueueLaneScope::from_session_id(body.session_id.as_deref());
+    let key = request_hub_lane_key(chat_id, persona_id_queue, &lane_scope);
+    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
+        info!(
+            target: "web",
+            endpoint = "/api/send",
+            chat_id = chat_id,
+            status = status.as_u16(),
+            reason = %msg,
+            "Request rejected by limiter"
+        );
+        state.run_hub.remove_later(run_id, 0).await;
+        return Err((status, msg));
+    }
     let queue_label = body.message.chars().take(120).collect::<String>();
     let abort_hook = {
         let db = state.app_state.db.clone();
@@ -1253,6 +1259,7 @@ async fn enqueue_persona_turn(
         label: queue_label,
         project_id: None,
         workflow_id: None,
+        lane_scope,
         on_hard_abort: Some(abort_hook),
     };
     if let Some(follow) = follow_up {
@@ -1633,10 +1640,23 @@ async fn api_send_stream(
     // Coordinator dispatches use their own quota so they never cost the operator a 429 in a
     // normal persona chat. The browser sets the flag; it grants no extra privilege.
     let coordinator_dispatched = body.coordinator_dispatched;
+    let run_id = uuid::Uuid::new_v4().to_string();
+    state.run_hub.create(&run_id).await;
+    let cid = chat_id;
+    let persona_id_queue = if let Some(pid) = body.persona_id {
+        pid
+    } else {
+        call_blocking(state.app_state.db.clone(), move |db| {
+            db.get_current_persona_id(cid)
+        })
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let lane_scope = QueueLaneScope::from_session_id(body.session_id.as_deref());
     let key = if coordinator_dispatched {
         format!("coord_dispatch:{chat_id}")
     } else {
-        format!("chat:{chat_id}")
+        request_hub_lane_key(chat_id, persona_id_queue, &lane_scope)
     };
     let effective_limits = if coordinator_dispatched {
         let mut limits = state.limits.clone();
@@ -1654,21 +1674,9 @@ async fn api_send_stream(
             reason = %msg,
             "Request rejected by limiter"
         );
+        state.run_hub.remove_later(run_id, 0).await;
         return Err((status, msg));
     }
-
-    let run_id = uuid::Uuid::new_v4().to_string();
-    state.run_hub.create(&run_id).await;
-    let cid = chat_id;
-    let persona_id_queue = if let Some(pid) = body.persona_id {
-        pid
-    } else {
-        call_blocking(state.app_state.db.clone(), move |db| {
-            db.get_current_persona_id(cid)
-        })
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    };
     let guest_ids =
         crate::collab::guest::ordered_guest_ids(body.guest_persona_id, &body.guest_persona_ids);
     if !guest_ids.is_empty() {
@@ -1740,6 +1748,7 @@ async fn api_send_stream(
         label: queue_label,
         project_id: None,
         workflow_id: None,
+        lane_scope,
         on_hard_abort: Some(abort_hook),
     };
     let state_for_task = state.clone();
@@ -2076,64 +2085,38 @@ async fn api_subthread_stream(
     let chat_id = resolve_chat_id_for_web(body.chat_id, &state.app_state.config)?;
     ensure_web_binding_for_universal(&state, chat_id).await?;
 
-    let key = format!("chat:{}", chat_id);
-    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
-        return Err((status, msg));
-    }
-
     let cid = chat_id;
     let persona_id = if let Some(pid) = body.persona_id {
         pid
     } else {
-        match call_blocking(state.app_state.db.clone(), move |db| {
+        call_blocking(state.app_state.db.clone(), move |db| {
             db.get_current_persona_id(cid)
         })
         .await
-        {
-            Ok(pid) => pid,
-            Err(e) => {
-                state.request_hub.end_with_limits(&key, &state.limits).await;
-                return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-            }
-        }
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
 
     let pid_check = persona_id;
-    let exists = match call_blocking(state.app_state.db.clone(), move |db| {
+    let exists = call_blocking(state.app_state.db.clone(), move |db| {
         db.persona_exists(chat_id, pid_check)
     })
     .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-        }
-    };
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if !exists {
-        state.request_hub.end_with_limits(&key, &state.limits).await;
         return Err((StatusCode::NOT_FOUND, "persona not found".into()));
     }
 
     let pid_lookup = persona_id;
-    let anchor = match call_blocking(state.app_state.db.clone(), {
+    let anchor = call_blocking(state.app_state.db.clone(), {
         let anchor_message_id = anchor_message_id.clone();
         move |db| db.get_message_for_persona(chat_id, pid_lookup, &anchor_message_id)
     })
     .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-        }
-    };
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let Some(anchor) = anchor else {
-        state.request_hub.end_with_limits(&key, &state.limits).await;
         return Err((StatusCode::NOT_FOUND, "anchor message not found".into()));
     };
     if !anchor.is_from_bot {
-        state.request_hub.end_with_limits(&key, &state.limits).await;
         return Err((
             StatusCode::BAD_REQUEST,
             "anchor must be a bot response".into(),
@@ -2152,30 +2135,18 @@ async fn api_subthread_stream(
     let pid_hist = persona_id;
     let max_ts = anchor.timestamp.clone();
     let session_for_query = session_for_seed.clone();
-    let prior = match call_blocking(state.app_state.db.clone(), move |db| {
+    let prior = call_blocking(state.app_state.db.clone(), move |db| {
         db.get_messages_up_to(chat_id, pid_hist, &max_ts, session_for_query.as_deref())
     })
     .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-        }
-    };
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let pid_persona = persona_id;
-    let persona_row = match call_blocking(state.app_state.db.clone(), move |db| {
+    let persona_row = call_blocking(state.app_state.db.clone(), move |db| {
         db.get_persona(pid_persona)
     })
     .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            state.request_hub.end_with_limits(&key, &state.limits).await;
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-        }
-    };
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let min_user = persona_row
         .as_ref()
@@ -2248,6 +2219,21 @@ async fn api_subthread_stream(
             }) as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         })
     };
+    let side_chat_id_for_persist = body
+        .side_chat_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let lane_scope = side_chat_id_for_persist
+        .as_deref()
+        .map(QueueLaneScope::side_chat)
+        .unwrap_or_else(|| QueueLaneScope::from_session_id(session_for_seed.as_deref()));
+    let key = request_hub_lane_key(chat_id, persona_id, &lane_scope);
+    if let Err((status, msg)) = state.request_hub.begin(&key, &state.limits).await {
+        state.run_hub.remove_later(run_id, 0).await;
+        return Err((status, msg));
+    }
     let queue_meta = QueueEnqueueMeta {
         run_id: run_id.clone(),
         persona_id,
@@ -2255,6 +2241,7 @@ async fn api_subthread_stream(
         label: queue_label,
         project_id: None,
         workflow_id: None,
+        lane_scope,
         on_hard_abort: Some(abort_hook),
     };
 
@@ -2263,12 +2250,6 @@ async fn api_subthread_stream(
     let limits = state.limits.clone();
     let history_override = seeded;
     let session_id_for_run = session_for_seed;
-    let side_chat_id_for_persist = body
-        .side_chat_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
     let user_text_for_persist = text.clone();
     if let Some(ref sid) = side_chat_id_for_persist {
         let sid = sid.clone();
@@ -2281,11 +2262,13 @@ async fn api_subthread_stream(
             Ok(v) => v.is_some(),
             Err(e) => {
                 state.request_hub.end_with_limits(&key, &state.limits).await;
+                state.run_hub.remove_later(run_id, 0).await;
                 return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
             }
         };
         if !ok {
             state.request_hub.end_with_limits(&key, &state.limits).await;
+            state.run_hub.remove_later(run_id, 0).await;
             return Err((StatusCode::NOT_FOUND, "side chat not found".into()));
         }
     }
@@ -2838,6 +2821,9 @@ async fn api_queue_diagnostics(
             "last_error": lane.last_error,
             "project_id": lane.project_id,
             "workflow_id": lane.workflow_id,
+            "scope_kind": lane.scope_kind,
+            "scope_label": lane.scope_label,
+            "scope_id": lane.scope_id,
             "items": items,
         }));
 
@@ -2937,6 +2923,9 @@ async fn api_ops_poll(
             "last_error": lane.last_error,
             "project_id": lane.project_id,
             "workflow_id": lane.workflow_id,
+            "scope_kind": lane.scope_kind,
+            "scope_label": lane.scope_label,
+            "scope_id": lane.scope_id,
             "items": items,
         }));
     }

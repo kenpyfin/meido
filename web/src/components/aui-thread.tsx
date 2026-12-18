@@ -2,7 +2,19 @@
  * Local thread UI primitives (replaces @assistant-ui/react-ui).
  * Keeps `.aui-*` class hooks used by styles.css.
  */
-import React, { forwardRef, memo, useEffect, useMemo, useState, type ComponentType, type FC, type PropsWithChildren, type ReactNode } from 'react'
+import React, {
+  createContext,
+  forwardRef,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type FC,
+  type PropsWithChildren,
+  type ReactNode,
+} from 'react'
 import {
   AssistantRuntimeProvider,
   AttachmentPrimitive,
@@ -13,6 +25,8 @@ import {
   ThreadPrimitive,
   useAssistantRuntime,
   useAttachment,
+  useComposer,
+  useComposerRuntime,
   useThread,
   type AssistantRuntime,
   type AssistantToolUI,
@@ -743,6 +757,26 @@ function useAllowCancel() {
   return useThread((t) => t.capabilities.cancel)
 }
 
+export type ComposerRunControls = {
+  onQueueFollowUp?: (text: string) => void | Promise<void>
+  hasActiveRun?: boolean
+  onStopActiveRun?: () => void | Promise<void>
+}
+
+const ComposerRunControlsContext = createContext<ComposerRunControls>({})
+
+export function ComposerRunControlsProvider({
+  value,
+  children,
+}: {
+  value: ComposerRunControls
+  children: ReactNode
+}) {
+  return (
+    <ComposerRunControlsContext.Provider value={value}>{children}</ComposerRunControlsContext.Provider>
+  )
+}
+
 const ComposerSendButton = withDefaults(TooltipIconButton, {
   variant: 'default',
   className: 'aui-composer-send',
@@ -763,18 +797,27 @@ const ComposerSend = forwardRef<HTMLButtonElement, Partial<TooltipIconButtonProp
 ComposerSend.displayName = 'ComposerSend'
 
 const ComposerCancelButton = withDefaults(TooltipIconButton, {
-  variant: 'default',
+  variant: 'outline',
   className: 'aui-composer-cancel',
 })
 
 const ComposerCancel = forwardRef<HTMLButtonElement, Partial<TooltipIconButtonProps>>(
   (props, ref) => {
     const {
-      strings: { composer: { cancel: { tooltip = 'Cancel' } = {} } = {} } = {},
+      strings: { composer: { cancel: { tooltip = 'Stop' } = {} } = {} } = {},
     } = useThreadConfig()
+    const { onStopActiveRun } = useContext(ComposerRunControlsContext)
     return (
       <ComposerPrimitive.Cancel asChild>
-        <ComposerCancelButton tooltip={tooltip} {...props} ref={ref}>
+        <ComposerCancelButton
+          tooltip={tooltip}
+          {...props}
+          ref={ref}
+          onClick={(event) => {
+            props.onClick?.(event)
+            void onStopActiveRun?.()
+          }}
+        >
           {props.children ?? <SquareIcon className="fill-current" />}
         </ComposerCancelButton>
       </ComposerPrimitive.Cancel>
@@ -783,17 +826,58 @@ const ComposerCancel = forwardRef<HTMLButtonElement, Partial<TooltipIconButtonPr
 )
 ComposerCancel.displayName = 'ComposerCancel'
 
+function QueueWhileRunningButton() {
+  const text = useComposer((s) => s.text)
+  const composerRuntime = useComposerRuntime()
+  const { onQueueFollowUp } = useContext(ComposerRunControlsContext)
+  const [busy, setBusy] = useState(false)
+  const canQueue = Boolean(onQueueFollowUp) && text.trim().length > 0 && !busy
+  return (
+    <ComposerSendButton
+      tooltip="Queue"
+      disabled={!canQueue}
+      aria-label="Queue follow-up"
+      onClick={() => {
+        if (!onQueueFollowUp || !canQueue) return
+        const payload = text.trim()
+        setBusy(true)
+        void Promise.resolve(onQueueFollowUp(payload))
+          .then(() => {
+            composerRuntime.setText('')
+          })
+          .finally(() => setBusy(false))
+      }}
+    >
+      <IconSendBow />
+    </ComposerSendButton>
+  )
+}
+
+function StopActiveRunButton() {
+  const { onStopActiveRun } = useContext(ComposerRunControlsContext)
+  if (!onStopActiveRun) return null
+  return (
+    <ComposerCancelButton
+      tooltip="Stop"
+      aria-label="Stop active run"
+      onClick={() => {
+        void onStopActiveRun()
+      }}
+    >
+      <SquareIcon className="fill-current" />
+    </ComposerCancelButton>
+  )
+}
+
 function ComposerAction() {
   const allowCancel = useAllowCancel()
+  const isRunning = useThread((t) => t.isRunning)
+  const { hasActiveRun, onQueueFollowUp, onStopActiveRun } = useContext(ComposerRunControlsContext)
   if (!allowCancel) return <ComposerSend />
   return (
     <>
-      <ThreadPrimitive.If running={false}>
-        <ComposerSend />
-      </ThreadPrimitive.If>
-      <ThreadPrimitive.If running>
-        <ComposerCancel />
-      </ThreadPrimitive.If>
+      {isRunning && onQueueFollowUp ? <QueueWhileRunningButton /> : <ComposerSend />}
+      {isRunning ? <ComposerCancel /> : hasActiveRun && onStopActiveRun ? <StopActiveRunButton /> : null}
     </>
   )
 }

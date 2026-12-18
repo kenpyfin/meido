@@ -221,6 +221,7 @@ function isEphemeralSessionScope(sessionScope) {
   if (!scope) return false;
   if (scope.startsWith("scheduled:")) return true;
   if (scope.startsWith("background:") || scope.startsWith("bg:")) return true;
+  if (scope.startsWith("sidechat:")) return true;
   return UUID_RE.test(scope);
 }
 

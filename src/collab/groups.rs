@@ -120,6 +120,7 @@ pub async fn run_group_round(
             label: format!("group:{gid}"),
             project_id: None,
             workflow_id: None,
+            lane_scope: crate::chat_queue::QueueLaneScope::Main,
             on_hard_abort: None,
         };
         state

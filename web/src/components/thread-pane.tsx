@@ -39,6 +39,7 @@ import {
   AssistantMessage,
   BranchPicker,
   Composer,
+  ComposerRunControlsProvider,
   Thread,
   UserMessage,
   makeMarkdownText,
@@ -185,6 +186,12 @@ type ThreadPaneUiContextValue = {
   turnEngine?: EngineId
   turnOptions?: ComposerTurnOptions
   onTurnOptionsChange?: (next: ComposerTurnOptions) => void
+  /** Queue a follow-up while the current run is still streaming (AUI Send is disabled). */
+  onQueueFollowUp?: (text: string) => void | Promise<void>
+  /** True when this persona has a pending/running agent turn (attached or background). */
+  hasActiveRun?: boolean
+  /** Stop the active backend run(s) for this persona (also used when AUI cancel is unavailable). */
+  onStopActiveRun?: () => void | Promise<void>
 }
 
 const ThreadPaneUiContext = React.createContext<ThreadPaneUiContextValue>({
@@ -216,7 +223,14 @@ const ThreadPaneUiContext = React.createContext<ThreadPaneUiContextValue>({
   turnEngine: 'classic',
   turnOptions: undefined,
   onTurnOptionsChange: undefined,
+  onQueueFollowUp: undefined,
+  hasActiveRun: false,
+  onStopActiveRun: undefined,
 })
+
+export function useThreadPaneUi(): ThreadPaneUiContextValue {
+  return React.useContext(ThreadPaneUiContext)
+}
 
 function ComposerQuotePreview() {
   const { pendingReply, onDismissPendingReply } = React.useContext(ThreadPaneUiContext)
@@ -1019,6 +1033,9 @@ export type ThreadPaneProps = {
   /** Sticky per-turn model/style selection for the composer. */
   turnOptions?: ComposerTurnOptions
   onTurnOptionsChange?: (next: ComposerTurnOptions) => void
+  onQueueFollowUp?: (text: string) => void | Promise<void>
+  hasActiveRun?: boolean
+  onStopActiveRun?: () => void | Promise<void>
 }
 
 /**
@@ -1344,6 +1361,9 @@ export const ThreadPane = React.memo(function ThreadPane({
   turnEngine = 'classic',
   turnOptions,
   onTurnOptionsChange,
+  onQueueFollowUp,
+  hasActiveRun = false,
+  onStopActiveRun,
 }: ThreadPaneProps) {
   const threadUi = useThreadUiMode()
   const MarkdownTextComponent = threadUi === 'next' ? StreamdownMessageText : LegacyMarkdownText
@@ -1517,6 +1537,9 @@ export const ThreadPane = React.memo(function ThreadPane({
       turnEngine,
       turnOptions,
       onTurnOptionsChange,
+      onQueueFollowUp,
+      hasActiveRun,
+      onStopActiveRun,
     }),
     [
       activeSubthreadMessageId,
@@ -1547,6 +1570,9 @@ export const ThreadPane = React.memo(function ThreadPane({
       turnEngine,
       turnOptions,
       onTurnOptionsChange,
+      onQueueFollowUp,
+      hasActiveRun,
+      onStopActiveRun,
     ],
   )
 
@@ -1676,8 +1702,18 @@ export const ThreadPane = React.memo(function ThreadPane({
   const showJumpToLatest = historyMode === 'anchored' && Boolean(onJumpToLatest)
   const floatExtra = (showLoadNewer ? 1 : 0) + (showJumpToLatest ? 1 : 0)
 
+  const composerRunControls = React.useMemo(
+    () => ({
+      onQueueFollowUp,
+      hasActiveRun,
+      onStopActiveRun,
+    }),
+    [onQueueFollowUp, hasActiveRun, onStopActiveRun],
+  )
+
   return (
     <ThreadPaneUiContext.Provider value={uiContextValue}>
+      <ComposerRunControlsProvider value={composerRunControls}>
       <AssistantRuntimeProvider key={runtimeKey} runtime={runtime}>
         <Thread.Root
           config={{
@@ -1788,6 +1824,7 @@ export const ThreadPane = React.memo(function ThreadPane({
           </div>
         </Thread.Root>
       </AssistantRuntimeProvider>
+      </ComposerRunControlsProvider>
     </ThreadPaneUiContext.Provider>
   )
 })

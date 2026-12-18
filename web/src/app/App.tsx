@@ -1851,6 +1851,97 @@ export function App({
     await loadQueueDiagnostics(chatId)
   }
 
+  const handleQueueFollowUp = useCallback(
+    async (text: string) => {
+      const message = text.trim()
+      if (!message) return
+      if (selectedSessionReadOnly) {
+        toast.error('This chat is read-only. Switch to a web session to send messages.')
+        return
+      }
+      if (chatId == null || activePersonaId == null || activePersonaId <= 0) {
+        toast.error('Choose a persona before queuing a follow-up.')
+        return
+      }
+      try {
+        setStatusText('Sending...')
+        setError('')
+        const turn = composerTurnOptionsRef.current
+        const sendBody: Record<string, unknown> = {
+          chat_id: chatId,
+          persona_id: activePersonaId,
+          sender_name: 'web-user',
+          message,
+        }
+        if (activeSessionIdRef.current) sendBody.session_id = activeSessionIdRef.current
+        if (turn.modelOverride) sendBody.model_override = turn.modelOverride
+        if (turn.style !== 'default') sendBody.style = turn.style
+        const sendResponse = await api<{ run_id?: string }>('/api/send_stream', {
+          method: 'POST',
+          body: JSON.stringify(sendBody),
+        })
+        const runId = sendResponse.run_id
+        if (!runId) throw new Error('missing run_id')
+        startBackgroundStreamWatch(runId, activePersonaId, chatId)
+        setStatusText('Queued')
+        void chat.loadHistory(chatId, activePersonaId)
+        void invalidateOps(chatId)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setError(msg)
+        setStatusText('Error')
+        toast.error(msg)
+        throw err
+      }
+    },
+    [
+      activePersonaId,
+      chat,
+      chatId,
+      invalidateOps,
+      selectedSessionReadOnly,
+      setError,
+      setStatusText,
+      startBackgroundStreamWatch,
+    ],
+  )
+
+  const handleStopActiveRun = useCallback(async () => {
+    const personaId = activePersonaIdRef.current
+    const targets = pendingRuns.filter(
+      (r) => personaId == null || personaId <= 0 || r.personaId === personaId,
+    )
+    if (targets.length === 0) {
+      // Fall back to the running queue item for this persona from ops poll.
+      const running = (queueLane?.items ?? []).filter((it) => it.state === 'running')
+      for (const it of running) {
+        try {
+          await cancelQueueRun(it.run_id)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          setError(msg)
+        }
+      }
+      return
+    }
+    for (const run of targets) {
+      try {
+        await cancelQueueRun(run.runId)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setError(msg)
+      }
+      const ctrl = watchedRunsRef.current.get(run.runId)
+      if (ctrl && !ctrl.signal.aborted) ctrl.abort()
+      watchedRunsRef.current.delete(run.runId)
+    }
+    setPendingRuns((prev) =>
+      prev.filter((r) => !targets.some((t) => t.runId === r.runId)),
+    )
+    setStatusText('Idle')
+    void invalidateOps(chatId)
+  }, [chatId, invalidateOps, pendingRuns, queueLane?.items, setError])
+
   async function removeQueueRun(runId: string): Promise<void> {
     await api('/api/queue/remove', {
       method: 'POST',
@@ -2680,6 +2771,11 @@ export function App({
                       turnEngine={activeTurnEngine}
                       turnOptions={composerTurnOptions}
                       onTurnOptionsChange={handleTurnOptionsChange}
+                      onQueueFollowUp={handleQueueFollowUp}
+                      hasActiveRun={
+                        pendingRunsForActivePersona.length > 0 || (queueLane?.pending ?? 0) > 0
+                      }
+                      onStopActiveRun={handleStopActiveRun}
                       uploadHint={
                         statusText.startsWith('Uploading') || statusText.startsWith('Sending message')
                           ? statusText

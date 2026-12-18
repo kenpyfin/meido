@@ -171,57 +171,158 @@ fn cursor_fragment_join_needs_space(left: &str, right: &str) -> bool {
     if right.starts_with(|c: char| {
         matches!(
             c,
-            ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '-' | '/'
+            ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '-' | '/' | '×'
         )
     }) {
         return false;
     }
-    if left.ends_with(['(', '[', '{', '"', '\'', '-', '/']) {
+    if left.ends_with(['(', '[', '{', '"', '\'', '-', '/', '×']) {
         return false;
     }
     if left.ends_with(char::is_whitespace) {
         return false;
     }
-    // Subword continuation such as "hot" + "ify" → "hotify".
-    // A following whole word ("production", "of", "on") keeps its space.
-    if cursor_fragment_is_suffix(left, right) {
+    // Subword / brand / digit continuation ("hot"+"ify", "Cap"+"Cut", "108"+"0").
+    // Whole words ("production", "of", "on") keep their space.
+    if cursor_fragment_should_glue(left, right) {
         return false;
     }
     true
 }
 
-fn cursor_fragment_is_suffix(left: &str, right: &str) -> bool {
-    if right.contains('\n') || !right.chars().all(|c| c.is_ascii_lowercase()) {
-        return false;
-    }
-    let right_len = right.chars().count();
-    if right_len == 0 || right_len > 4 {
-        return false;
-    }
-    if matches!(
-        right,
+fn cursor_fragment_stopword(word: &str) -> bool {
+    matches!(
+        word,
         "a" | "an"
+            | "and"
             | "as"
             | "at"
             | "be"
+            | "but"
             | "by"
+            | "for"
+            | "from"
             | "if"
             | "in"
+            | "into"
             | "is"
             | "it"
+            | "not"
             | "of"
             | "on"
             | "or"
+            | "plus"
+            | "than"
+            | "that"
+            | "the"
+            | "then"
+            | "this"
             | "to"
             | "we"
-    ) {
+            | "with"
+    )
+}
+
+fn cursor_fragment_last_token(left: &str) -> &str {
+    left.rsplit(|c: char| {
+        c.is_whitespace() || matches!(c, '-' | '/' | '(' | '[' | '"' | '\'' | '×')
+    })
+    .next()
+    .unwrap_or(left)
+}
+
+/// Whether two Cursor stream fragments are pieces of one token (no space).
+fn cursor_fragment_should_glue(left: &str, right: &str) -> bool {
+    if right.is_empty() || right.contains('\n') {
         return false;
     }
-    let last = left
-        .rsplit(|c: char| c.is_whitespace() || matches!(c, '-' | '/' | '(' | '[' | '"' | '\''))
-        .next()
-        .unwrap_or(left);
-    (1..=4).contains(&last.chars().count()) && last.chars().all(|c| c.is_ascii_lowercase())
+
+    // Digit runs: "108" + "0" → "1080".
+    if left.ends_with(|c: char| c.is_ascii_digit())
+        && right.chars().all(|c| c.is_ascii_digit())
+    {
+        return true;
+    }
+
+    // After a dimension separator already glued on the left: "1080×" + "192".
+    if left.ends_with(['×', 'x', 'X']) && right.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+
+    // Domain TLD after a dotted stem fragment: "umerugc." + "com".
+    if left.ends_with('.')
+        && right.chars().all(|c| c.is_ascii_lowercase())
+        && (2..=4).contains(&right.chars().count())
+        && !cursor_fragment_stopword(right)
+    {
+        return true;
+    }
+
+    if cursor_fragment_stopword(right) {
+        return false;
+    }
+
+    let last = cursor_fragment_last_token(left);
+    if last.is_empty() || cursor_fragment_stopword(last) {
+        return false;
+    }
+
+    let last_len = last.chars().count();
+    let right_len = right.chars().count();
+    let last_alnum = last.chars().all(|c| c.is_ascii_alphanumeric());
+    let right_alnum = right.chars().all(|c| c.is_ascii_alphanumeric());
+
+    // CamelCase / brand shards: "Cap"+"Cut", "F"+"F", "U"+"mer".
+    if last_alnum && right_alnum && (1..=5).contains(&last_len) && (1..=5).contains(&right_len)
+    {
+        let right_camel = right
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase());
+        let left_single_letter = last_len == 1 && last.chars().all(|c| c.is_ascii_alphabetic());
+        if right_camel || left_single_letter {
+            return true;
+        }
+    }
+
+    // Lowercase subword continuation: "hot"+"ify", "Rem"+"otion", "F"+"mpeg",
+    // "umerug"+"c" / "umerug"+"c.com". Left must end in a letter so "R4"+"base"
+    // stays spaced. Letter-count cap keeps "Use"+"production" spaced.
+    if last_alnum
+        && last.ends_with(|c: char| c.is_ascii_alphabetic())
+        && cursor_fragment_is_lowercase_shard(right)
+    {
+        let right_letters = right.chars().filter(|c| c.is_ascii_lowercase()).count();
+        // Longer stems only accept tiny/domain tails; short stems accept up to 6 letters.
+        let left_ok = if right.contains('.') {
+            (1..=8).contains(&last_len)
+        } else if right_letters <= 2 {
+            (1..=8).contains(&last_len)
+        } else {
+            (1..=4).contains(&last_len)
+        };
+        if left_ok {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Lowercase shard, optionally with a short dotted domain tail ("c.com").
+fn cursor_fragment_is_lowercase_shard(right: &str) -> bool {
+    if right.is_empty() || right.starts_with('.') || right.ends_with('.') || right.contains("..")
+    {
+        return false;
+    }
+    if !right
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c == '.')
+    {
+        return false;
+    }
+    let letters = right.chars().filter(|c| c.is_ascii_lowercase()).count();
+    (1..=6).contains(&letters)
 }
 
 fn join_cursor_stream_fragments(parts: &[String]) -> String {
@@ -395,11 +496,25 @@ fn coalesce_cursor_streamed_parts(parts: &[String]) -> String {
 }
 
 fn cursor_text_looks_like_broken_token_spacing(text: &str) -> bool {
-    text.contains(" ## ")
+    if text.contains(" ## ")
         || text.contains("R 4 ")
         || text.contains("CLIP Seg ")
         || text.contains("Aug 26 – ")
         || text.contains("PZ _ ")
+    {
+        return true;
+    }
+    // Generic tell: single-letter token beside a letter token ("F mpeg", "U mer").
+    // Skip common English singles "a" / "I" to limit false positives.
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    tokens.windows(2).any(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        let a_single_letter = a.len() == 1
+            && a.chars().all(|c| c.is_ascii_alphabetic())
+            && !matches!(a, "a" | "A" | "I");
+        let b_starts_alpha = b.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+        a_single_letter && b_starts_alpha
+    })
 }
 
 fn cursor_text_looks_like_duplicate_delivery(streamed: &str, done: &str) -> bool {
@@ -817,6 +932,19 @@ impl Drop for McpTokenGuard {
 }
 
 fn cursor_session_scope(context: &AgentRequestContext<'_>) -> String {
+    // Ephemeral side-chat / subthread runs use history_override and must not share the
+    // main/session Cursor bridge pool (`slot.lock` serializes same-scope turns).
+    if context.history_override.is_some() {
+        if let Some(run_key) = context
+            .run_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return format!("sidechat:{run_key}");
+        }
+        return format!("sidechat:{}:{}", context.persona_id, uuid::Uuid::new_v4());
+    }
     if let Some(sid) = context.session_id.as_deref() {
         return sid.to_string();
     }
@@ -1678,6 +1806,55 @@ mod tests {
     }
 
     #[test]
+    fn coalesce_cursor_joins_brand_digit_and_domain_fragments() {
+        let brands = vec![
+            "F".into(),
+            "F".into(),
+            "mpeg".into(),
+            "and".into(),
+            "U".into(),
+            "mer".into(),
+            "plus".into(),
+            "Cap".into(),
+            "Cut".into(),
+            "or".into(),
+            "Rem".into(),
+            "otion".into(),
+        ];
+        assert_eq!(
+            coalesce_cursor_delivery_text(&brands, None),
+            "FFmpeg and Umer plus CapCut or Remotion"
+        );
+
+        let dims = vec![
+            "at".into(),
+            "108".into(),
+            "0".into(),
+            "×".into(),
+            "192".into(),
+            "0".into(),
+            "on".into(),
+            "umerug".into(),
+            "c".into(),
+            ".".into(),
+            "com".into(),
+        ];
+        assert_eq!(
+            coalesce_cursor_delivery_text(&dims, None),
+            "at 1080×1920 on umerugc.com"
+        );
+
+        assert_eq!(
+            join_cursor_stream_fragments(&[
+                "visit".into(),
+                "umerug".into(),
+                "c.com".into(),
+            ]),
+            "visit umerugc.com"
+        );
+    }
+
+    #[test]
     fn coalesce_cursor_repairs_done_result_with_per_word_newlines() {
         let broken = "Use\n\nproduction\n\npz\n\n-\n\nhot\n\nify\n\non\n\nR4\n\nbase";
         let out = coalesce_cursor_delivery_text(&[], Some(broken));
@@ -1859,6 +2036,47 @@ mod tests {
             cursor_session_scope(&ctx),
             "scheduled:42:2026-01-01T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn cursor_session_scope_isolates_side_chats() {
+        let side = AgentRequestContext {
+            caller_channel: "web",
+            chat_id: 1,
+            chat_type: "private",
+            persona_id: 2,
+            is_scheduled_task: false,
+            is_background_job: false,
+            run_key: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into()),
+            reply_bot_instance_id: None,
+            session_id: Some("focused-session".into()),
+            history_override: Some(vec![]),
+            tool_iteration_cap: None,
+            skip_recall: false,
+            inbound_user_message_id: None,
+            model_override: None,
+            turn_style: crate::agent::TurnStyle::Default,
+        };
+        let scope = cursor_session_scope(&side);
+        assert_eq!(scope, "sidechat:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        assert_ne!(scope, "focused-session");
+        assert_ne!(scope, "");
+
+        let main = AgentRequestContext {
+            history_override: None,
+            session_id: None,
+            run_key: None,
+            ..side.clone()
+        };
+        assert_eq!(cursor_session_scope(&main), "");
+
+        let session = AgentRequestContext {
+            history_override: None,
+            session_id: Some("focused-session".into()),
+            run_key: None,
+            ..side
+        };
+        assert_eq!(cursor_session_scope(&session), "focused-session");
     }
 
     #[test]

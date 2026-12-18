@@ -153,6 +153,7 @@ pub async fn run_guest_turn(
         label: format!("guest:{guest_persona_id}"),
         project_id: None,
         workflow_id: None,
+        lane_scope: crate::chat_queue::QueueLaneScope::Main,
         on_hard_abort: None,
     };
     state

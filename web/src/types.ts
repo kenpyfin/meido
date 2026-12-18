@@ -632,6 +632,12 @@ export type QueueLane = {
   project_id?: number | null
   workflow_id?: number | null
   items?: QueueItem[]
+  /** Lane isolation scope kind: `main`, `session`, or `sidechat`. */
+  scope_kind?: string
+  /** Human-readable scope label (e.g. `session:abc`). */
+  scope_label?: string
+  /** Session or side-chat id when scoped. */
+  scope_id?: string | null
 }
 
 export type BackgroundJobHeartbeat = {

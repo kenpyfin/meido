@@ -23,11 +23,63 @@ pub fn queued_task_hard_timeout_secs() -> u64 {
     QUEUED_TASK_HARD_TIMEOUT.as_secs()
 }
 
-/// FIFO lane identity: one worker per `(chat_id, persona_id)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Scope that isolates FIFO lanes within the same persona.
+/// Distinct sessions and side chats run in parallel; the same scope stays FIFO.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub enum QueueLaneScope {
+    #[default]
+    Main,
+    Session(String),
+    SideChat(String),
+}
+
+impl QueueLaneScope {
+    pub fn from_session_id(session_id: Option<&str>) -> Self {
+        match session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => Self::Session(id.to_string()),
+            None => Self::Main,
+        }
+    }
+
+    pub fn side_chat(side_chat_id: &str) -> Self {
+        let id = side_chat_id.trim();
+        if id.is_empty() {
+            Self::Main
+        } else {
+            Self::SideChat(id.to_string())
+        }
+    }
+
+    pub fn as_label(&self) -> String {
+        match self {
+            Self::Main => "main".to_string(),
+            Self::Session(id) => format!("session:{id}"),
+            Self::SideChat(id) => format!("sidechat:{id}"),
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Session(_) => "session",
+            Self::SideChat(_) => "sidechat",
+        }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Main => None,
+            Self::Session(id) | Self::SideChat(id) => Some(id.as_str()),
+        }
+    }
+}
+
+/// FIFO lane identity: one worker per `(chat_id, persona_id, scope)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QueueLaneKey {
     pub chat_id: i64,
     pub persona_id: i64,
+    pub scope: QueueLaneScope,
 }
 
 impl QueueLaneKey {
@@ -35,6 +87,15 @@ impl QueueLaneKey {
         Self {
             chat_id,
             persona_id,
+            scope: QueueLaneScope::Main,
+        }
+    }
+
+    pub fn with_scope(chat_id: i64, persona_id: i64, scope: QueueLaneScope) -> Self {
+        Self {
+            chat_id,
+            persona_id,
+            scope,
         }
     }
 }
@@ -114,6 +175,8 @@ pub struct QueueEnqueueMeta {
     pub label: String,
     pub project_id: Option<i64>,
     pub workflow_id: Option<i64>,
+    /// Isolates FIFO lanes within the same persona (Main / Session / SideChat).
+    pub lane_scope: QueueLaneScope,
     /// Invoked after the lane aborts a running task (timeout / panic).
     pub on_hard_abort: Option<QueueHardAbortHook>,
 }
@@ -127,6 +190,7 @@ impl std::fmt::Debug for QueueEnqueueMeta {
             .field("label", &self.label)
             .field("project_id", &self.project_id)
             .field("workflow_id", &self.workflow_id)
+            .field("lane_scope", &self.lane_scope)
             .field("on_hard_abort", &self.on_hard_abort.as_ref().map(|_| "set"))
             .finish()
     }
@@ -148,6 +212,7 @@ impl QueueEnqueueMeta {
             label,
             project_id: m.project_id,
             workflow_id: m.workflow_id,
+            lane_scope: QueueLaneScope::Main,
             on_hard_abort: None,
         }
     }
@@ -178,6 +243,12 @@ pub struct LaneDiagnostic {
     pub project_id: Option<i64>,
     pub workflow_id: Option<i64>,
     pub items: Vec<QueueItemDiagnostic>,
+    /// Lane isolation scope (`main`, `session`, `sidechat`).
+    pub scope_kind: String,
+    /// Human-readable scope label (e.g. `session:abc`, `sidechat:xyz`).
+    pub scope_label: String,
+    /// Session or side-chat id when scoped; `None` for Main.
+    pub scope_id: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -223,7 +294,7 @@ impl ChatRunQueue {
         F: FnOnce(Arc<AtomicBool>) -> Fut,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let lane_key = QueueLaneKey::new(chat_id, meta.persona_id);
+        let lane_key = QueueLaneKey::with_scope(chat_id, meta.persona_id, meta.lane_scope.clone());
         if lane_key.persona_id <= 0 {
             warn!(
                 chat_id,
@@ -238,7 +309,7 @@ impl ChatRunQueue {
         let run_id = meta.run_id.clone();
         {
             let mut guard = self.runs.lock().await;
-            guard.insert(run_id.clone(), (lane_key, cancel.clone()));
+            guard.insert(run_id.clone(), (lane_key.clone(), cancel.clone()));
         }
 
         let mut entry = QueueItemEntry {
@@ -260,7 +331,7 @@ impl ChatRunQueue {
             } else {
                 let queue = self.clone();
                 let (tx, mut rx) = mpsc::unbounded_channel::<QueuedTask>();
-                let lane_key_worker = lane_key;
+                let lane_key_worker = lane_key.clone();
                 tokio::spawn(async move {
                     while let Some(task) = rx.recv().await {
                         let started_wait = task.enqueued_at.elapsed();
@@ -268,6 +339,7 @@ impl ChatRunQueue {
                             warn!(
                                 chat_id = lane_key_worker.chat_id,
                                 persona_id = lane_key_worker.persona_id,
+                                scope = %lane_key_worker.scope.as_label(),
                                 wait_ms = started_wait.as_millis(),
                                 project_id = task.project_id,
                                 workflow_id = task.workflow_id,
@@ -283,7 +355,7 @@ impl ChatRunQueue {
                                 .unwrap_or(false)
                         };
                         if skip {
-                            queue.finish_one(lane_key_worker, &run_id).await;
+                            queue.finish_one(lane_key_worker.clone(), &run_id).await;
                             continue;
                         }
                         {
@@ -315,7 +387,9 @@ impl ChatRunQueue {
                                         error = %e,
                                         "{msg}"
                                     );
-                                    queue.note_lane_error(lane_key_worker, msg.clone()).await;
+                                    queue
+                                        .note_lane_error(lane_key_worker.clone(), msg.clone())
+                                        .await;
                                     Some(msg)
                                 }
                                 Err(_) => {
@@ -339,7 +413,9 @@ impl ChatRunQueue {
                                         timeout_secs = QUEUED_TASK_HARD_TIMEOUT.as_secs(),
                                         "{msg}"
                                     );
-                                    queue.note_lane_error(lane_key_worker, msg.clone()).await;
+                                    queue
+                                        .note_lane_error(lane_key_worker.clone(), msg.clone())
+                                        .await;
                                     Some(crate::queue_abort::hard_timeout_user_message(
                                         QUEUED_TASK_HARD_TIMEOUT.as_secs(),
                                     ))
@@ -350,11 +426,11 @@ impl ChatRunQueue {
                             hook(reason).await;
                         }
 
-                        queue.finish_one(lane_key_worker, &run_id).await;
+                        queue.finish_one(lane_key_worker.clone(), &run_id).await;
                     }
                 });
                 lanes.insert(
-                    lane_key,
+                    lane_key.clone(),
                     PersonaLane {
                         tx,
                         pending: 0,
@@ -458,7 +534,7 @@ impl ChatRunQueue {
             let guard = self.runs.lock().await;
             guard.get(run_id).and_then(|(key, c)| {
                 if key.chat_id == chat_id {
-                    Some((*key, c.clone()))
+                    Some((key.clone(), c.clone()))
                 } else {
                     None
                 }
@@ -490,7 +566,7 @@ impl ChatRunQueue {
                 warn!(chat_id, run_id, "queue remove requested for unknown run");
                 return QueueRemoveOutcome::NotFound;
             }
-            (*key, c.clone())
+            (key.clone(), c.clone())
         };
 
         let mut lanes = self.lanes.lock().await;
@@ -590,6 +666,9 @@ impl ChatRunQueue {
                     project_id: lane.current_project_id,
                     workflow_id: lane.current_workflow_id,
                     items,
+                    scope_kind: lane_key.scope.kind().to_string(),
+                    scope_label: lane_key.scope.as_label(),
+                    scope_id: lane_key.scope.id().map(str::to_string),
                 }
             })
             .collect()
@@ -602,6 +681,15 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     fn test_meta(chat_id: i64, persona_id: i64, run_id: &str) -> QueueEnqueueMeta {
+        test_meta_scoped(chat_id, persona_id, run_id, QueueLaneScope::Main)
+    }
+
+    fn test_meta_scoped(
+        chat_id: i64,
+        persona_id: i64,
+        run_id: &str,
+        lane_scope: QueueLaneScope,
+    ) -> QueueEnqueueMeta {
         QueueEnqueueMeta {
             run_id: run_id.to_string(),
             persona_id,
@@ -609,6 +697,7 @@ mod tests {
             label: format!("chat {chat_id} persona {persona_id}"),
             project_id: None,
             workflow_id: None,
+            lane_scope,
             on_hard_abort: None,
         }
     }
@@ -761,5 +850,154 @@ mod tests {
             .enqueue_with_meta(1, test_meta(1, 0, "bad"), |_cancel| async move {})
             .await;
         assert_eq!(pos, 0);
+    }
+
+    #[tokio::test]
+    async fn same_persona_different_sessions_run_in_parallel() {
+        let queue = ChatRunQueue::default();
+        let chat_id = 11_i64;
+        let persona_id = 3_i64;
+        let started_a = Arc::new(AtomicUsize::new(0));
+        let started_b = Arc::new(AtomicUsize::new(0));
+        let done_a = Arc::new(tokio::sync::Notify::new());
+        let done_b = Arc::new(tokio::sync::Notify::new());
+
+        let sa = started_a.clone();
+        let da = done_a.clone();
+        let (pos_a, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta_scoped(
+                    chat_id,
+                    persona_id,
+                    "sess-a",
+                    QueueLaneScope::Session("s1".into()),
+                ),
+                move |_cancel| async move {
+                    sa.fetch_add(1, Ordering::SeqCst);
+                    da.notified().await;
+                },
+            )
+            .await;
+        assert_eq!(pos_a, 1);
+
+        let sb = started_b.clone();
+        let db = done_b.clone();
+        let (pos_b, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta_scoped(
+                    chat_id,
+                    persona_id,
+                    "sess-b",
+                    QueueLaneScope::Session("s2".into()),
+                ),
+                move |_cancel| async move {
+                    sb.fetch_add(1, Ordering::SeqCst);
+                    db.notified().await;
+                },
+            )
+            .await;
+        assert_eq!(pos_b, 1);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(started_a.load(Ordering::SeqCst), 1);
+        assert_eq!(started_b.load(Ordering::SeqCst), 1);
+
+        done_a.notify_waiters();
+        done_b.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(queue.diagnostics().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn same_persona_main_and_side_chat_run_in_parallel() {
+        let queue = ChatRunQueue::default();
+        let chat_id = 12_i64;
+        let persona_id = 4_i64;
+        let started_main = Arc::new(AtomicUsize::new(0));
+        let started_side = Arc::new(AtomicUsize::new(0));
+        let done_main = Arc::new(tokio::sync::Notify::new());
+        let done_side = Arc::new(tokio::sync::Notify::new());
+
+        let sm = started_main.clone();
+        let dm = done_main.clone();
+        let (pos_main, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta(chat_id, persona_id, "main"),
+                move |_cancel| async move {
+                    sm.fetch_add(1, Ordering::SeqCst);
+                    dm.notified().await;
+                },
+            )
+            .await;
+        assert_eq!(pos_main, 1);
+
+        let ss = started_side.clone();
+        let ds = done_side.clone();
+        let (pos_side, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta_scoped(
+                    chat_id,
+                    persona_id,
+                    "side",
+                    QueueLaneScope::SideChat("sc1".into()),
+                ),
+                move |_cancel| async move {
+                    ss.fetch_add(1, Ordering::SeqCst);
+                    ds.notified().await;
+                },
+            )
+            .await;
+        assert_eq!(pos_side, 1);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(started_main.load(Ordering::SeqCst), 1);
+        assert_eq!(started_side.load(Ordering::SeqCst), 1);
+
+        done_main.notify_waiters();
+        done_side.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(queue.diagnostics().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn same_persona_same_session_runs_fifo() {
+        let queue = ChatRunQueue::default();
+        let chat_id = 13_i64;
+        let persona_id = 5_i64;
+        let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let scope = QueueLaneScope::Session("same".into());
+
+        let o1 = order.clone();
+        let (pos1, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta_scoped(chat_id, persona_id, "first", scope.clone()),
+                move |_cancel| async move {
+                    o1.lock().await.push("first");
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                },
+            )
+            .await;
+        assert_eq!(pos1, 1);
+
+        let o2 = order.clone();
+        let (pos2, _) = queue
+            .enqueue_with_meta(
+                chat_id,
+                test_meta_scoped(chat_id, persona_id, "second", scope),
+                move |_cancel| async move {
+                    o2.lock().await.push("second");
+                },
+            )
+            .await;
+        assert_eq!(pos2, 2);
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let seen = order.lock().await.clone();
+        assert_eq!(seen, vec!["first", "second"]);
     }
 }

@@ -620,6 +620,7 @@ pub(crate) async fn ingest_wecom_incoming(
         label: queue_label,
         project_id: None,
         workflow_id: None,
+        lane_scope: crate::chat_queue::QueueLaneScope::Main,
         on_hard_abort,
     };
     let app_state_run = app_state.clone();

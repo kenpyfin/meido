@@ -7,15 +7,41 @@ export async function fetchQueueLanesForChat(chatId: number): Promise<QueueLane[
   return lanes.filter((l) => l.chat_id === chatId)
 }
 
+/** Aggregate all lanes for one persona (Main + Sessions + Side chats). */
+export function aggregateQueueLanes(lanes: QueueLane[]): QueueLane | null {
+  if (lanes.length === 0) return null
+  if (lanes.length === 1) return lanes[0] ?? null
+  const first = lanes[0]!
+  const items = lanes.flatMap((l) => l.items ?? [])
+  const pending = lanes.reduce((sum, l) => sum + (l.pending ?? 0), 0)
+  const active_for_ms = Math.max(0, ...lanes.map((l) => l.active_for_ms ?? 0))
+  const oldest_wait_ms = Math.max(0, ...lanes.map((l) => l.oldest_wait_ms ?? 0))
+  const last_error =
+    [...lanes].reverse().find((l) => (l.last_error ?? '').trim().length > 0)?.last_error
+    ?? first.last_error
+    ?? null
+  return {
+    ...first,
+    pending,
+    active_for_ms,
+    oldest_wait_ms,
+    last_error,
+    items,
+    scope_kind: 'aggregated',
+    scope_label: 'all scopes',
+    scope_id: null,
+  }
+}
+
 export function pickQueueLaneForPersona(
   lanes: QueueLane[],
   personaId: number | null,
 ): QueueLane | null {
   if (personaId != null && personaId > 0) {
-    // Do not fall back to another persona's lane when this one is idle.
-    return lanes.find((l) => l.persona_id === personaId) ?? null
+    // Aggregate every scope for this persona (do not fall back to another persona).
+    return aggregateQueueLanes(lanes.filter((l) => l.persona_id === personaId))
   }
-  return lanes[0] ?? null
+  return aggregateQueueLanes(lanes)
 }
 
 export async function fetchQueueLaneForPersona(

@@ -79,8 +79,8 @@ export function QueueDialog(props: QueueDialogProps) {
       <DialogContent className="max-w-[920px]">
         <DialogTitle>Run queue</DialogTitle>
         <DialogDescription className="mb-3">
-          Pending and running agent work (FIFO per persona). Queued items can be removed
-          immediately; running items can be stopped.
+          Pending and running agent work (FIFO per session or side chat). Queued items can be
+          removed immediately; running items can be stopped.
         </DialogDescription>
         <div className="mb-2 flex items-center gap-3">
           <label className="flex cursor-pointer items-center gap-2 text-sm">

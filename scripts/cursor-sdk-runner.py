@@ -160,7 +160,8 @@ def _is_ephemeral_session_scope(session_scope: str) -> bool:
     """One-shot scopes that must never keep a warm bridge after /run.
 
     Scheduled tasks use `scheduled:<task_id>:<iso_ts>` (unique each fire).
-    Background jobs use a UUID run_key. Both leak FDs if pooled forever.
+    Background jobs use a UUID run_key. Side chats use `sidechat:<run_id>`.
+    All of these leak FDs if pooled forever.
     """
     scope = session_scope.strip()
     if not scope:
@@ -168,6 +169,8 @@ def _is_ephemeral_session_scope(session_scope: str) -> bool:
     if scope.startswith("scheduled:"):
         return True
     if scope.startswith("background:") or scope.startswith("bg:"):
+        return True
+    if scope.startswith("sidechat:"):
         return True
     return bool(_UUID_RE.match(scope))
 

@@ -96,9 +96,60 @@ describe('pickQueueLaneForPersona', () => {
     expect(pickQueueLaneForPersona(lanes, 20)).toBeNull()
   })
 
-  it('falls back to the first lane only when no persona is selected', () => {
+  it('falls back to aggregated lanes only when no persona is selected', () => {
     const lanes = [lane(10), lane(20)]
-    expect(pickQueueLaneForPersona(lanes, null)?.persona_id).toBe(10)
-    expect(pickQueueLaneForPersona(lanes, 0)?.persona_id).toBe(10)
+    const picked = pickQueueLaneForPersona(lanes, null)
+    expect(picked?.persona_id).toBe(10)
+    expect(picked?.pending).toBe(2)
+    expect(picked?.items?.length).toBe(2)
+    expect(pickQueueLaneForPersona(lanes, 0)?.pending).toBe(2)
+  })
+
+  it('aggregates pending and items across scopes for the same persona', () => {
+    const lanes: QueueLane[] = [
+      {
+        ...lane(7, 1),
+        scope_kind: 'main',
+        scope_label: 'main',
+        active_for_ms: 100,
+        oldest_wait_ms: 50,
+        items: [
+          {
+            run_id: 'main-run',
+            persona_id: 7,
+            persona_name: 'P7',
+            source: 'web',
+            label: 'main',
+            state: 'running',
+            position: 1,
+          },
+        ],
+      },
+      {
+        ...lane(7, 2),
+        scope_kind: 'sidechat',
+        scope_label: 'sidechat:sc1',
+        active_for_ms: 40,
+        oldest_wait_ms: 200,
+        items: [
+          {
+            run_id: 'side-run',
+            persona_id: 7,
+            persona_name: 'P7',
+            source: 'web',
+            label: 'side',
+            state: 'queued',
+            position: 1,
+          },
+        ],
+      },
+      lane(9, 3),
+    ]
+    const picked = pickQueueLaneForPersona(lanes, 7)
+    expect(picked?.persona_id).toBe(7)
+    expect(picked?.pending).toBe(3)
+    expect(picked?.active_for_ms).toBe(100)
+    expect(picked?.oldest_wait_ms).toBe(200)
+    expect(picked?.items?.map((i) => i.run_id)).toEqual(['main-run', 'side-run'])
   })
 })
